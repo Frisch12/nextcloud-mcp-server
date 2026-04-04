@@ -1,4 +1,4 @@
-package main
+package dav
 
 import (
 	"encoding/xml"
@@ -8,18 +8,19 @@ import (
 
 // ── WebDAV/CalDAV XML Request Builders ──
 
-func buildPropfindBody(props ...string) string {
-	var propXML string
+func BuildPropfindBody(props ...string) string {
+	var b strings.Builder
 	for _, p := range props {
-		propXML += fmt.Sprintf("<%s/>", p)
+		fmt.Fprintf(&b, "<%s/>", p)
 	}
+	propXML := b.String()
 	return fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns" xmlns:cs="http://calendarserver.org/ns/" xmlns:cal="urn:ietf:params:xml:ns:caldav" xmlns:card="urn:ietf:params:xml:ns:carddav">
   <d:prop>%s</d:prop>
 </d:propfind>`, propXML)
 }
 
-func buildCalendarQueryBody(compType string, timeRange *TimeRange) string {
+func BuildCalendarQueryBody(compType string, timeRange *TimeRange) string {
 	var timeFilter string
 	if timeRange != nil {
 		timeFilter = fmt.Sprintf(`<cal:time-range start="%s" end="%s"/>`, timeRange.Start, timeRange.End)
@@ -38,7 +39,7 @@ func buildCalendarQueryBody(compType string, timeRange *TimeRange) string {
 </cal:calendar-query>`, compType, timeFilter)
 }
 
-func buildMkcalendarBody(displayName, description, color string) string {
+func BuildMkcalendarBody(displayName, description, color string) string {
 	var props string
 	if displayName != "" {
 		props += fmt.Sprintf("<d:displayname>%s</d:displayname>", xmlEscape(displayName))
@@ -57,7 +58,7 @@ func buildMkcalendarBody(displayName, description, color string) string {
 </cal:mkcalendar>`, props)
 }
 
-func buildSearchBody(scope string, conditions string, limit int) string {
+func BuildSearchBody(scope string, conditions string, limit int) string {
 	var limitXML string
 	if limit > 0 {
 		limitXML = fmt.Sprintf(`<d:limit><d:nresults>%d</d:nresults></d:limit>`, limit)
@@ -87,19 +88,19 @@ func buildSearchBody(scope string, conditions string, limit int) string {
 </d:searchrequest>`, scope, conditions, limitXML)
 }
 
-func buildSearchNameCondition(pattern string) string {
+func BuildSearchNameCondition(pattern string) string {
 	return fmt.Sprintf(`<d:like><d:prop><d:displayname/></d:prop><d:literal>%s</d:literal></d:like>`, xmlEscape(pattern))
 }
 
-func buildSearchMimeCondition(mimeType string) string {
+func BuildSearchMimeCondition(mimeType string) string {
 	return fmt.Sprintf(`<d:like><d:prop><d:getcontenttype/></d:prop><d:literal>%s</d:literal></d:like>`, xmlEscape(mimeType))
 }
 
-func buildSearchFavoriteCondition() string {
+func BuildSearchFavoriteCondition() string {
 	return `<d:eq><d:prop><oc:favorite/></d:prop><d:literal>1</d:literal></d:eq>`
 }
 
-func buildMkcolAddressbookBody(displayName string) string {
+func BuildMkcolAddressbookBody(displayName string) string {
 	return fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?>
 <d:mkcol xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav">
   <d:set>
@@ -143,17 +144,17 @@ type Propstat struct {
 }
 
 type Prop struct {
-	DisplayName    string `xml:"displayname"`
-	ContentType    string `xml:"getcontenttype"`
-	ContentLength  string `xml:"getcontentlength"`
-	LastModified   string `xml:"getlastmodified"`
-	Etag           string `xml:"getetag"`
-	CalendarData   string `xml:"calendar-data"`
-	AddressData    string `xml:"address-data"`
-	FileID         string `xml:"fileid"`
-	Favorite       string `xml:"favorite"`
-	ResourceType   ResourceType `xml:"resourcetype"`
-	CalendarColor  string `xml:"calendar-color"`
+	DisplayName   string       `xml:"displayname"`
+	ContentType   string       `xml:"getcontenttype"`
+	ContentLength string       `xml:"getcontentlength"`
+	LastModified  string       `xml:"getlastmodified"`
+	Etag          string       `xml:"getetag"`
+	CalendarData  string       `xml:"calendar-data"`
+	AddressData   string       `xml:"address-data"`
+	FileID        string       `xml:"fileid"`
+	Favorite      string       `xml:"favorite"`
+	ResourceType  ResourceType `xml:"resourcetype"`
+	CalendarColor string       `xml:"calendar-color"`
 }
 
 type ResourceType struct {
@@ -162,7 +163,7 @@ type ResourceType struct {
 	Addressbook *struct{} `xml:"addressbook"`
 }
 
-func parseMultistatus(data []byte) (*Multistatus, error) {
+func ParseMultistatus(data []byte) (*Multistatus, error) {
 	var ms Multistatus
 	if err := xml.Unmarshal(data, &ms); err != nil {
 		return nil, fmt.Errorf("parse multistatus: %w", err)
@@ -170,8 +171,8 @@ func parseMultistatus(data []byte) (*Multistatus, error) {
 	return &ms, nil
 }
 
-// extractPropOK returns the first Prop from a propstat with a 200 status.
-func extractPropOK(r Response) *Prop {
+// ExtractPropOK returns the first Prop from a propstat with a 200 status.
+func ExtractPropOK(r Response) *Prop {
 	for _, ps := range r.Propstat {
 		if strings.Contains(ps.Status, "200") {
 			return &ps.Prop

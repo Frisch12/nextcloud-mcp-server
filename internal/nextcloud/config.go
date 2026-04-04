@@ -1,4 +1,4 @@
-package main
+package nextcloud
 
 import (
 	"encoding/json"
@@ -19,7 +19,7 @@ type Config struct {
 	Instances       map[string]InstanceConfig `json:"instances"`
 }
 
-func defaultConfigPath() string {
+func DefaultConfigPath() string {
 	if p := os.Getenv("NEXTCLOUD_MCP_CONFIG"); p != "" {
 		return p
 	}

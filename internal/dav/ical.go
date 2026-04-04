@@ -1,4 +1,4 @@
-package main
+package dav
 
 import (
 	"fmt"
@@ -8,11 +8,11 @@ import (
 
 // ── iCalendar Builder ──
 
-func wrapCalendar(component string) string {
+func WrapCalendar(component string) string {
 	return fmt.Sprintf("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Nextcloud MCP Go//EN\r\n%sEND:VCALENDAR\r\n", component)
 }
 
-func buildVEvent(props map[string]string) string {
+func BuildVEvent(props map[string]string) string {
 	uid := props["UID"]
 	if uid == "" {
 		uid = fmt.Sprintf("%d-%s@nextcloud-mcp", time.Now().UnixNano(), "event")
@@ -20,21 +20,21 @@ func buildVEvent(props map[string]string) string {
 
 	var sb strings.Builder
 	sb.WriteString("BEGIN:VEVENT\r\n")
-	sb.WriteString(fmt.Sprintf("UID:%s\r\n", uid))
-	sb.WriteString(fmt.Sprintf("DTSTAMP:%s\r\n", formatICal(time.Now())))
+	fmt.Fprintf(&sb, "UID:%s\r\n", uid)
+	fmt.Fprintf(&sb, "DTSTAMP:%s\r\n", FormatICal(time.Now()))
 
 	for k, v := range props {
 		if v == "" || k == "UID" {
 			continue
 		}
-		sb.WriteString(fmt.Sprintf("%s:%s\r\n", k, v))
+		fmt.Fprintf(&sb, "%s:%s\r\n", k, v)
 	}
 
 	sb.WriteString("END:VEVENT\r\n")
 	return sb.String()
 }
 
-func buildVTodo(props map[string]string) string {
+func BuildVTodo(props map[string]string) string {
 	uid := props["UID"]
 	if uid == "" {
 		uid = fmt.Sprintf("%d-%s@nextcloud-mcp", time.Now().UnixNano(), "todo")
@@ -42,25 +42,25 @@ func buildVTodo(props map[string]string) string {
 
 	var sb strings.Builder
 	sb.WriteString("BEGIN:VTODO\r\n")
-	sb.WriteString(fmt.Sprintf("UID:%s\r\n", uid))
-	sb.WriteString(fmt.Sprintf("DTSTAMP:%s\r\n", formatICal(time.Now())))
+	fmt.Fprintf(&sb, "UID:%s\r\n", uid)
+	fmt.Fprintf(&sb, "DTSTAMP:%s\r\n", FormatICal(time.Now()))
 
 	for k, v := range props {
 		if v == "" || k == "UID" {
 			continue
 		}
-		sb.WriteString(fmt.Sprintf("%s:%s\r\n", k, v))
+		fmt.Fprintf(&sb, "%s:%s\r\n", k, v)
 	}
 
 	sb.WriteString("END:VTODO\r\n")
 	return sb.String()
 }
 
-func formatICal(t time.Time) string {
+func FormatICal(t time.Time) string {
 	return t.UTC().Format("20060102T150405Z")
 }
 
-func formatICalDate(s string) string {
+func FormatICalDate(s string) string {
 	// Try ISO format first (2025-01-15T14:00:00)
 	for _, layout := range []string{
 		"2006-01-02T15:04:05",
@@ -69,7 +69,7 @@ func formatICalDate(s string) string {
 		"2006-01-02 15:04",
 	} {
 		if t, err := time.Parse(layout, s); err == nil {
-			return formatICal(t)
+			return FormatICal(t)
 		}
 	}
 	// Try date-only (2025-01-15)
@@ -79,14 +79,14 @@ func formatICalDate(s string) string {
 	return s
 }
 
-func isDateOnly(s string) bool {
+func IsDateOnly(s string) bool {
 	_, err := time.Parse("2006-01-02", s)
 	return err == nil
 }
 
 // ── iCalendar Parser ──
 
-func parseICalComponents(data string, compType string) []map[string]string {
+func ParseICalComponents(data string, compType string) []map[string]string {
 	var components []map[string]string
 	lines := unfoldICalLines(data)
 	var current map[string]string
@@ -116,12 +116,12 @@ func parseICalComponents(data string, compType string) []map[string]string {
 	return components
 }
 
-func parseICalEvents(data string) []map[string]string {
-	return parseICalComponents(data, "VEVENT")
+func ParseICalEvents(data string) []map[string]string {
+	return ParseICalComponents(data, "VEVENT")
 }
 
-func parseICalTodos(data string) []map[string]string {
-	return parseICalComponents(data, "VTODO")
+func ParseICalTodos(data string) []map[string]string {
+	return ParseICalComponents(data, "VTODO")
 }
 
 func unfoldICalLines(data string) []string {
@@ -140,24 +140,21 @@ func unfoldICalLines(data string) []string {
 }
 
 func parseICalLine(line string) (string, string) {
-	// Format: PROPERTY;PARAMS:VALUE or PROPERTY:VALUE
-	idx := strings.Index(line, ":")
-	if idx < 0 {
+	keyPart, value, found := strings.Cut(line, ":")
+	if !found {
 		return "", ""
 	}
-	keyPart := line[:idx]
-	value := line[idx+1:]
 
 	// Strip parameters (e.g., DTSTART;VALUE=DATE -> DTSTART)
-	if semi := strings.Index(keyPart, ";"); semi >= 0 {
-		keyPart = keyPart[:semi]
+	if before, _, hasSemi := strings.Cut(keyPart, ";"); hasSemi {
+		keyPart = before
 	}
 
 	return strings.TrimSpace(keyPart), strings.TrimSpace(value)
 }
 
-// updateICalComponent replaces properties in an existing iCal component.
-func updateICalComponent(icalData string, compType string, updates map[string]string) string {
+// UpdateICalComponent replaces properties in an existing iCal component.
+func UpdateICalComponent(icalData string, compType string, updates map[string]string) string {
 	lines := unfoldICalLines(icalData)
 	var result []string
 	inComponent := false

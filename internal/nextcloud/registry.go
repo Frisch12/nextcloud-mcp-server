@@ -1,4 +1,4 @@
-package main
+package nextcloud
 
 import (
 	"fmt"
@@ -8,26 +8,26 @@ import (
 
 type Registry struct {
 	mu         sync.RWMutex
-	clients    map[string]*NextcloudClient
+	clients    map[string]*Client
 	config     *Config
 	configPath string
 }
 
 func NewRegistry(configPath string, cfg *Config) *Registry {
 	r := &Registry{
-		clients:    make(map[string]*NextcloudClient),
+		clients:    make(map[string]*Client),
 		config:     cfg,
 		configPath: configPath,
 	}
 	for name, inst := range cfg.Instances {
-		r.clients[name] = NewNextcloudClient(inst)
+		r.clients[name] = NewClient(inst)
 	}
 	return r
 }
 
 // GetClient returns the client for the given instance name.
 // If instance is empty, the default instance is used.
-func (r *Registry) GetClient(instance string) (*NextcloudClient, error) {
+func (r *Registry) GetClient(instance string) (*Client, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -52,7 +52,7 @@ func (r *Registry) AddInstance(name string, inst InstanceConfig) error {
 	defer r.mu.Unlock()
 
 	r.config.AddInstance(name, inst)
-	r.clients[name] = NewNextcloudClient(inst)
+	r.clients[name] = NewClient(inst)
 	return SaveConfig(r.configPath, r.config)
 }
 

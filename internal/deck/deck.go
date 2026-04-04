@@ -1,0 +1,792 @@
+package deck
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
+
+	"nextcloud-mcp-go/internal/nextcloud"
+)
+
+const deckAPI = "/apps/deck/api/v1.0"
+
+type service struct {
+	reg *nextcloud.Registry
+}
+
+// ── Boards ──
+
+func (s *service) listBoards(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	data, status, err := nc.DoJSON("GET", deckAPI+"/boards", nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var boards []map[string]any
+	json.Unmarshal(data, &boards)
+	compact := make([]map[string]any, len(boards))
+	for i, b := range boards {
+		compact[i] = map[string]any{"id": b["id"], "title": b["title"], "color": b["color"], "archived": b["archived"]}
+	}
+	out, _ := json.MarshalIndent(compact, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
+}
+
+func (s *service) getBoard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	boardID := req.GetString("board_id", "")
+	data, status, err := nc.DoJSON("GET", deckAPI+"/boards/"+boardID, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var board map[string]any
+	json.Unmarshal(data, &board)
+	out, _ := json.MarshalIndent(board, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
+}
+
+func (s *service) createBoard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	body := map[string]string{"title": req.GetString("title", ""), "color": req.GetString("color", "")}
+	data, status, err := nc.DoJSON("POST", deckAPI+"/boards", body)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK && status != http.StatusCreated {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var board map[string]any
+	json.Unmarshal(data, &board)
+	out, _ := json.MarshalIndent(board, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
+}
+
+func (s *service) deleteBoard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	boardID := req.GetString("board_id", "")
+	_, status, err := nc.DoJSON("DELETE", deckAPI+"/boards/"+boardID, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK && status != http.StatusNoContent {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d deleting board", status)), nil
+	}
+	return mcp.NewToolResultText(fmt.Sprintf("Board %s deleted", boardID)), nil
+}
+
+// ── Stacks ──
+
+func (s *service) listStacks(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	boardID := req.GetString("board_id", "")
+	data, status, err := nc.DoJSON("GET", deckAPI+"/boards/"+boardID+"/stacks", nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var stacks []map[string]any
+	json.Unmarshal(data, &stacks)
+	out, _ := json.MarshalIndent(stacks, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
+}
+
+func (s *service) getStack(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""))
+	data, status, err := nc.DoJSON("GET", path, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var stack map[string]any
+	json.Unmarshal(data, &stack)
+	out, _ := json.MarshalIndent(stack, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
+}
+
+func (s *service) createStack(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	body := map[string]any{"title": req.GetString("title", "")}
+	if o := req.GetString("order", ""); o != "" {
+		body["order"] = o
+	}
+	data, status, err := nc.DoJSON("POST", deckAPI+"/boards/"+req.GetString("board_id", "")+"/stacks", body)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK && status != http.StatusCreated {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var stack map[string]any
+	json.Unmarshal(data, &stack)
+	out, _ := json.MarshalIndent(stack, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
+}
+
+func (s *service) updateStack(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	body := map[string]any{}
+	if v := req.GetString("title", ""); v != "" {
+		body["title"] = v
+	}
+	if v := req.GetString("order", ""); v != "" {
+		body["order"] = v
+	}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""))
+	data, status, err := nc.DoJSON("PUT", path, body)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var stack map[string]any
+	json.Unmarshal(data, &stack)
+	out, _ := json.MarshalIndent(stack, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
+}
+
+func (s *service) deleteStack(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""))
+	_, status, err := nc.DoJSON("DELETE", path, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK && status != http.StatusNoContent {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d deleting stack", status)), nil
+	}
+	return mcp.NewToolResultText("Stack deleted"), nil
+}
+
+// ── Cards ──
+
+func (s *service) listCards(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""))
+	data, status, err := nc.DoJSON("GET", path, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var stack map[string]any
+	json.Unmarshal(data, &stack)
+	cards, _ := stack["cards"]
+	out, _ := json.MarshalIndent(cards, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
+}
+
+func (s *service) getCard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
+	data, status, err := nc.DoJSON("GET", path, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var card map[string]any
+	json.Unmarshal(data, &card)
+	out, _ := json.MarshalIndent(card, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
+}
+
+func (s *service) createCard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	body := map[string]any{"title": req.GetString("title", ""), "type": "plain", "order": 999}
+	if v := req.GetString("description", ""); v != "" {
+		body["description"] = v
+	}
+	if v := req.GetString("duedate", ""); v != "" {
+		body["duedate"] = v
+	}
+	if v := req.GetString("order", ""); v != "" {
+		body["order"] = v
+	}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""))
+	data, status, err := nc.DoJSON("POST", path, body)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK && status != http.StatusCreated {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var card map[string]any
+	json.Unmarshal(data, &card)
+	out, _ := json.MarshalIndent(card, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
+}
+
+func (s *service) updateCard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	body := map[string]any{}
+	if v := req.GetString("title", ""); v != "" {
+		body["title"] = v
+	}
+	if v := req.GetString("description", ""); v != "" {
+		body["description"] = v
+	}
+	if v := req.GetString("duedate", ""); v != "" {
+		body["duedate"] = v
+	}
+	if v := req.GetString("order", ""); v != "" {
+		body["order"] = v
+	}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
+	data, status, err := nc.DoJSON("PUT", path, body)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var card map[string]any
+	json.Unmarshal(data, &card)
+	out, _ := json.MarshalIndent(card, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
+}
+
+func (s *service) deleteCard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
+	_, status, err := nc.DoJSON("DELETE", path, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK && status != http.StatusNoContent {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d deleting card", status)), nil
+	}
+	return mcp.NewToolResultText("Card deleted"), nil
+}
+
+func (s *service) archiveCard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/archive", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
+	data, status, err := nc.DoJSON("PUT", path, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	return mcp.NewToolResultText("Card archived"), nil
+}
+
+func (s *service) unarchiveCard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/unarchive", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
+	data, status, err := nc.DoJSON("PUT", path, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	return mcp.NewToolResultText("Card unarchived"), nil
+}
+
+func (s *service) reorderCard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	body := map[string]any{"stackId": req.GetString("target_stack_id", ""), "order": req.GetString("order", "")}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/reorder", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
+	data, status, err := nc.DoJSON("PUT", path, body)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	return mcp.NewToolResultText("Card reordered"), nil
+}
+
+// ── Labels ──
+
+func (s *service) listLabels(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	data, status, err := nc.DoJSON("GET", deckAPI+"/boards/"+req.GetString("board_id", ""), nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var board map[string]any
+	json.Unmarshal(data, &board)
+	labels, _ := board["labels"]
+	out, _ := json.MarshalIndent(labels, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
+}
+
+func (s *service) createLabel(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	body := map[string]string{"title": req.GetString("title", ""), "color": req.GetString("color", "")}
+	data, status, err := nc.DoJSON("POST", deckAPI+"/boards/"+req.GetString("board_id", "")+"/labels", body)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK && status != http.StatusCreated {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var label map[string]any
+	json.Unmarshal(data, &label)
+	out, _ := json.MarshalIndent(label, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
+}
+
+func (s *service) updateLabel(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	body := map[string]any{}
+	if v := req.GetString("title", ""); v != "" {
+		body["title"] = v
+	}
+	if v := req.GetString("color", ""); v != "" {
+		body["color"] = v
+	}
+	path := fmt.Sprintf("%s/boards/%s/labels/%s", deckAPI, req.GetString("board_id", ""), req.GetString("label_id", ""))
+	data, status, err := nc.DoJSON("PUT", path, body)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var label map[string]any
+	json.Unmarshal(data, &label)
+	out, _ := json.MarshalIndent(label, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
+}
+
+func (s *service) deleteLabel(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	path := fmt.Sprintf("%s/boards/%s/labels/%s", deckAPI, req.GetString("board_id", ""), req.GetString("label_id", ""))
+	_, status, err := nc.DoJSON("DELETE", path, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK && status != http.StatusNoContent {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d deleting label", status)), nil
+	}
+	return mcp.NewToolResultText("Label deleted"), nil
+}
+
+// ── Label & User Assignments ──
+
+func (s *service) assignLabel(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	body := map[string]any{"labelId": req.GetString("label_id", "")}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/assignLabel", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
+	data, status, err := nc.DoJSON("PUT", path, body)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	return mcp.NewToolResultText("Label assigned"), nil
+}
+
+func (s *service) removeLabel(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	body := map[string]any{"labelId": req.GetString("label_id", "")}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/removeLabel", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
+	data, status, err := nc.DoJSON("PUT", path, body)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	return mcp.NewToolResultText("Label removed"), nil
+}
+
+func (s *service) assignUser(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	body := map[string]any{"userId": req.GetString("user_id", "")}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/assignUser", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
+	data, status, err := nc.DoJSON("PUT", path, body)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	return mcp.NewToolResultText("User assigned"), nil
+}
+
+func (s *service) unassignUser(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	body := map[string]any{"userId": req.GetString("user_id", "")}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/unassignUser", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
+	data, status, err := nc.DoJSON("PUT", path, body)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	return mcp.NewToolResultText("User unassigned"), nil
+}
+
+func Tools(reg *nextcloud.Registry) []server.ServerTool {
+	s := &service{reg: reg}
+	ip := mcp.WithString("instance", mcp.Description("Instance name"))
+
+	return []server.ServerTool{
+
+		// ── Boards ──
+
+		{
+			Tool: mcp.NewTool("nc_deck_list_boards",
+				mcp.WithDescription("List all Deck boards"),
+				ip,
+			),
+			Handler: s.listBoards,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_get_board",
+				mcp.WithDescription("Get details of a Deck board"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.getBoard,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_create_board",
+				mcp.WithDescription("Create a new Deck board"),
+				mcp.WithString("title", mcp.Description("Board title"), mcp.Required()),
+				mcp.WithString("color", mcp.Description("Hex color without # (e.g. FF0000)"), mcp.Required()),
+				ip,
+			),
+			Handler: s.createBoard,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_delete_board",
+				mcp.WithDescription("Delete a Deck board"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.deleteBoard,
+		},
+
+		// ── Stacks ──
+
+		{
+			Tool: mcp.NewTool("nc_deck_list_stacks",
+				mcp.WithDescription("List all stacks in a Deck board"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.listStacks,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_get_stack",
+				mcp.WithDescription("Get details of a specific stack"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.getStack,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_create_stack",
+				mcp.WithDescription("Create a new stack in a Deck board"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("title", mcp.Description("Stack title"), mcp.Required()),
+				mcp.WithString("order", mcp.Description("Sort order (number)")),
+				ip,
+			),
+			Handler: s.createStack,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_update_stack",
+				mcp.WithDescription("Update a stack's title or order"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
+				mcp.WithString("title", mcp.Description("New title")),
+				mcp.WithString("order", mcp.Description("New sort order")),
+				ip,
+			),
+			Handler: s.updateStack,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_delete_stack",
+				mcp.WithDescription("Delete a stack from a board"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.deleteStack,
+		},
+
+		// ── Cards ──
+
+		{
+			Tool: mcp.NewTool("nc_deck_list_cards",
+				mcp.WithDescription("List all cards in a stack"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.listCards,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_get_card",
+				mcp.WithDescription("Get details of a specific card"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
+				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.getCard,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_create_card",
+				mcp.WithDescription("Create a new card in a stack"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
+				mcp.WithString("title", mcp.Description("Card title"), mcp.Required()),
+				mcp.WithString("description", mcp.Description("Card description (markdown)")),
+				mcp.WithString("duedate", mcp.Description("Due date (ISO-8601)")),
+				mcp.WithString("order", mcp.Description("Sort order")),
+				ip,
+			),
+			Handler: s.createCard,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_update_card",
+				mcp.WithDescription("Update a card's properties"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
+				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
+				mcp.WithString("title", mcp.Description("New title")),
+				mcp.WithString("description", mcp.Description("New description")),
+				mcp.WithString("duedate", mcp.Description("New due date (ISO-8601)")),
+				mcp.WithString("order", mcp.Description("New sort order")),
+				ip,
+			),
+			Handler: s.updateCard,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_delete_card",
+				mcp.WithDescription("Delete a card"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
+				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.deleteCard,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_archive_card",
+				mcp.WithDescription("Archive a card"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
+				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.archiveCard,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_unarchive_card",
+				mcp.WithDescription("Unarchive a card"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
+				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.unarchiveCard,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_reorder_card",
+				mcp.WithDescription("Move a card to a different stack or position"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Current stack ID"), mcp.Required()),
+				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
+				mcp.WithString("target_stack_id", mcp.Description("Target stack ID"), mcp.Required()),
+				mcp.WithString("order", mcp.Description("New position order"), mcp.Required()),
+				ip,
+			),
+			Handler: s.reorderCard,
+		},
+
+		// ── Labels ──
+
+		{
+			Tool: mcp.NewTool("nc_deck_list_labels",
+				mcp.WithDescription("List all labels in a board"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.listLabels,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_create_label",
+				mcp.WithDescription("Create a new label in a board"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("title", mcp.Description("Label title"), mcp.Required()),
+				mcp.WithString("color", mcp.Description("Hex color without # (e.g. 31CC7C)"), mcp.Required()),
+				ip,
+			),
+			Handler: s.createLabel,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_update_label",
+				mcp.WithDescription("Update a label's title or color"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("label_id", mcp.Description("Label ID"), mcp.Required()),
+				mcp.WithString("title", mcp.Description("New title")),
+				mcp.WithString("color", mcp.Description("New hex color without #")),
+				ip,
+			),
+			Handler: s.updateLabel,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_delete_label",
+				mcp.WithDescription("Delete a label from a board"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("label_id", mcp.Description("Label ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.deleteLabel,
+		},
+
+		// ── Label & User Assignments ──
+
+		{
+			Tool: mcp.NewTool("nc_deck_assign_label",
+				mcp.WithDescription("Assign a label to a card"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
+				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
+				mcp.WithString("label_id", mcp.Description("Label ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.assignLabel,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_remove_label",
+				mcp.WithDescription("Remove a label from a card"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
+				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
+				mcp.WithString("label_id", mcp.Description("Label ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.removeLabel,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_assign_user",
+				mcp.WithDescription("Assign a user to a card"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
+				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
+				mcp.WithString("user_id", mcp.Description("User ID to assign"), mcp.Required()),
+				ip,
+			),
+			Handler: s.assignUser,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_unassign_user",
+				mcp.WithDescription("Unassign a user from a card"),
+				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
+				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
+				mcp.WithString("user_id", mcp.Description("User ID to unassign"), mcp.Required()),
+				ip,
+			),
+			Handler: s.unassignUser,
+		},
+	}
+}

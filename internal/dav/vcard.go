@@ -1,4 +1,4 @@
-package main
+package dav
 
 import (
 	"fmt"
@@ -7,17 +7,17 @@ import (
 
 // ── vCard 4.0 Builder ──
 
-func buildVCard(uid string, fields map[string]any) string {
+func BuildVCard(uid string, fields map[string]any) string {
 	var sb strings.Builder
 	sb.WriteString("BEGIN:VCARD\r\n")
 	sb.WriteString("VERSION:4.0\r\n")
-	sb.WriteString(fmt.Sprintf("UID:%s\r\n", uid))
+	fmt.Fprintf(&sb, "UID:%s\r\n", uid)
 
 	if fn, ok := fields["fn"].(string); ok && fn != "" {
-		sb.WriteString(fmt.Sprintf("FN:%s\r\n", fn))
+		fmt.Fprintf(&sb, "FN:%s\r\n", fn)
 	}
 	if n, ok := fields["n"].(string); ok && n != "" {
-		sb.WriteString(fmt.Sprintf("N:%s\r\n", n))
+		fmt.Fprintf(&sb, "N:%s\r\n", n)
 	}
 
 	writeVCardField(&sb, fields, "email", "EMAIL")
@@ -42,12 +42,12 @@ func writeVCardField(sb *strings.Builder, fields map[string]any, jsonKey, vcardK
 	switch v := val.(type) {
 	case string:
 		if v != "" {
-			sb.WriteString(fmt.Sprintf("%s:%s\r\n", vcardKey, v))
+			fmt.Fprintf(sb, "%s:%s\r\n", vcardKey, v)
 		}
 	case []any:
 		for _, item := range v {
 			if s, ok := item.(string); ok && s != "" {
-				sb.WriteString(fmt.Sprintf("%s:%s\r\n", vcardKey, s))
+				fmt.Fprintf(sb, "%s:%s\r\n", vcardKey, s)
 			}
 		}
 	}
@@ -55,7 +55,7 @@ func writeVCardField(sb *strings.Builder, fields map[string]any, jsonKey, vcardK
 
 // ── vCard Parser ──
 
-func parseVCards(data string) []map[string]any {
+func ParseVCards(data string) []map[string]any {
 	var cards []map[string]any
 	data = strings.ReplaceAll(data, "\r\n", "\n")
 
@@ -106,8 +106,8 @@ func parseVCards(data string) []map[string]any {
 	return cards
 }
 
-func parseVCard(data string) map[string]any {
-	cards := parseVCards(data)
+func ParseVCard(data string) map[string]any {
+	cards := ParseVCards(data)
 	if len(cards) > 0 {
 		return cards[0]
 	}
@@ -115,23 +115,21 @@ func parseVCard(data string) map[string]any {
 }
 
 func parseVCardLine(line string) (string, string) {
-	idx := strings.Index(line, ":")
-	if idx < 0 {
+	keyPart, value, found := strings.Cut(line, ":")
+	if !found {
 		return "", ""
 	}
-	keyPart := line[:idx]
-	value := line[idx+1:]
 
 	// Strip parameters (e.g., EMAIL;TYPE=HOME -> EMAIL)
-	if semi := strings.Index(keyPart, ";"); semi >= 0 {
-		keyPart = keyPart[:semi]
+	if before, _, hasSemi := strings.Cut(keyPart, ";"); hasSemi {
+		keyPart = before
 	}
 
 	return strings.TrimSpace(keyPart), strings.TrimSpace(value)
 }
 
-// updateVCard replaces/adds fields in an existing vCard string.
-func updateVCard(vcardData string, updates map[string]any) string {
+// UpdateVCard replaces/adds fields in an existing vCard string.
+func UpdateVCard(vcardData string, updates map[string]any) string {
 	lines := strings.Split(strings.ReplaceAll(vcardData, "\r\n", "\n"), "\n")
 	var result []string
 	updatedKeys := make(map[string]bool)

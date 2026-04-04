@@ -2,3 +2,4 @@ nextcloud-mcp
 *.exe
 .env
 config.json
+.claude/setup-manifest.json

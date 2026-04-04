@@ -1,4 +1,4 @@
-package main
+package nextcloud
 
 import (
 	"bytes"
@@ -6,24 +6,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"time"
 )
 
-type NextcloudClient struct {
+type Client struct {
 	baseURL  string
 	username string
 	password string
 	http     *http.Client
 }
 
-func NewNextcloudClient(cfg InstanceConfig) *NextcloudClient {
+func NewClient(cfg InstanceConfig) *Client {
 	transport := &http.Transport{
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: cfg.Insecure,
 		},
 	}
-	return &NextcloudClient{
+	return &Client{
 		baseURL:  cfg.Host,
 		username: cfg.Username,
 		password: cfg.Password,
@@ -34,7 +35,10 @@ func NewNextcloudClient(cfg InstanceConfig) *NextcloudClient {
 	}
 }
 
-func (c *NextcloudClient) do(method, path string, body io.Reader, headers map[string]string) ([]byte, int, error) {
+func (c *Client) Username() string { return c.username }
+func (c *Client) BaseURL() string  { return c.baseURL }
+
+func (c *Client) do(method, path string, body io.Reader, headers map[string]string) ([]byte, int, error) {
 	url := c.baseURL + path
 	req, err := http.NewRequest(method, url, body)
 	if err != nil {
@@ -59,8 +63,8 @@ func (c *NextcloudClient) do(method, path string, body io.Reader, headers map[st
 	return data, resp.StatusCode, nil
 }
 
-// doJSON sends a JSON request and returns the raw response bytes.
-func (c *NextcloudClient) doJSON(method, path string, body any) ([]byte, int, error) {
+// DoJSON sends a JSON request and returns the raw response bytes.
+func (c *Client) DoJSON(method, path string, body any) ([]byte, int, error) {
 	headers := map[string]string{
 		"Content-Type": "application/json",
 		"Accept":       "application/json",
@@ -78,14 +82,12 @@ func (c *NextcloudClient) doJSON(method, path string, body any) ([]byte, int, er
 	return c.do(method, path, reader, headers)
 }
 
-// doXML sends an XML request body and returns the raw XML response.
-func (c *NextcloudClient) doXML(method, path string, body string, extraHeaders map[string]string) ([]byte, int, error) {
+// DoXML sends an XML request body and returns the raw XML response.
+func (c *Client) DoXML(method, path string, body string, extraHeaders map[string]string) ([]byte, int, error) {
 	headers := map[string]string{
 		"Content-Type": "application/xml; charset=utf-8",
 	}
-	for k, v := range extraHeaders {
-		headers[k] = v
-	}
+	maps.Copy(headers, extraHeaders)
 
 	var reader io.Reader
 	if body != "" {
@@ -95,8 +97,8 @@ func (c *NextcloudClient) doXML(method, path string, body string, extraHeaders m
 	return c.do(method, path, reader, headers)
 }
 
-// doRaw sends raw bytes with custom headers.
-func (c *NextcloudClient) doRaw(method, path string, body []byte, headers map[string]string) ([]byte, int, error) {
+// DoRaw sends raw bytes with custom headers.
+func (c *Client) DoRaw(method, path string, body []byte, headers map[string]string) ([]byte, int, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -116,8 +118,8 @@ type OCSResponse struct {
 	} `json:"ocs"`
 }
 
-// doOCS sends an OCS API request, adds the required OCS header, and unwraps the envelope.
-func (c *NextcloudClient) doOCS(method, path string, body any) (json.RawMessage, int, error) {
+// DoOCS sends an OCS API request, adds the required OCS header, and unwraps the envelope.
+func (c *Client) DoOCS(method, path string, body any) (json.RawMessage, int, error) {
 	headers := map[string]string{
 		"OCS-APIRequest": "true",
 		"Accept":         "application/json",

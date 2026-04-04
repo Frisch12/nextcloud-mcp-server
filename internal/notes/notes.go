@@ -1,0 +1,360 @@
+package notes
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
+
+	"nextcloud-mcp-go/internal/nextcloud"
+)
+
+const notesAPI = "/apps/notes/api/v1/notes"
+
+type service struct {
+	reg *nextcloud.Registry
+}
+
+func (s *service) list(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
+	data, status, err := nc.DoJSON("GET", notesAPI, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+
+	var notes []map[string]any
+	if err := json.Unmarshal(data, &notes); err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("parse notes: %v", err)), nil
+	}
+
+	compact := make([]map[string]any, len(notes))
+	for i, n := range notes {
+		compact[i] = map[string]any{
+			"id":       n["id"],
+			"title":    n["title"],
+			"category": n["category"],
+			"modified": n["modified"],
+		}
+	}
+
+	b, _ := json.MarshalIndent(compact, "", "  ")
+	return mcp.NewToolResultText(string(b)), nil
+}
+
+func (s *service) get(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
+	noteID := req.GetString("note_id", "")
+	data, status, err := nc.DoJSON("GET", notesAPI+"/"+noteID, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status == http.StatusNotFound {
+		return mcp.NewToolResultError(fmt.Sprintf("Note %s not found", noteID)), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+
+	var note map[string]any
+	json.Unmarshal(data, &note)
+	b, _ := json.MarshalIndent(note, "", "  ")
+	return mcp.NewToolResultText(string(b)), nil
+}
+
+func (s *service) create(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
+	body := map[string]string{
+		"title":   req.GetString("title", ""),
+		"content": req.GetString("content", ""),
+	}
+	if cat := req.GetString("category", ""); cat != "" {
+		body["category"] = cat
+	}
+
+	data, status, err := nc.DoJSON("POST", notesAPI, body)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK && status != http.StatusCreated {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+
+	var note map[string]any
+	json.Unmarshal(data, &note)
+	b, _ := json.MarshalIndent(note, "", "  ")
+	return mcp.NewToolResultText(string(b)), nil
+}
+
+func (s *service) update(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
+	noteID := req.GetString("note_id", "")
+	etag := req.GetString("etag", "")
+
+	body := map[string]string{}
+	if v := req.GetString("title", ""); v != "" {
+		body["title"] = v
+	}
+	if v := req.GetString("content", ""); v != "" {
+		body["content"] = v
+	}
+	if v := req.GetString("category", ""); v != "" {
+		body["category"] = v
+	}
+
+	bodyData, _ := json.Marshal(body)
+	headers := map[string]string{
+		"Content-Type": "application/json",
+		"Accept":       "application/json",
+		"If-Match":     fmt.Sprintf("%q", etag),
+	}
+
+	data, status, err := nc.DoRaw("PUT", notesAPI+"/"+noteID, bodyData, headers)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status == http.StatusPreconditionFailed {
+		return mcp.NewToolResultError("ETag mismatch — the note was modified by someone else. Fetch the latest version and retry"), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+
+	var note map[string]any
+	json.Unmarshal(data, &note)
+	b, _ := json.MarshalIndent(note, "", "  ")
+	return mcp.NewToolResultText(string(b)), nil
+}
+
+func (s *service) appendContent(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
+	noteID := req.GetString("note_id", "")
+	appendText := req.GetString("content", "")
+
+	getData, status, err := nc.DoJSON("GET", notesAPI+"/"+noteID, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(getData))), nil
+	}
+
+	var note map[string]any
+	json.Unmarshal(getData, &note)
+
+	currentContent, _ := note["content"].(string)
+	etag, _ := note["etag"].(string)
+	newContent := currentContent + "\n---\n" + appendText
+
+	bodyData, _ := json.Marshal(map[string]string{"content": newContent})
+	headers := map[string]string{
+		"Content-Type": "application/json",
+		"Accept":       "application/json",
+		"If-Match":     fmt.Sprintf("%q", etag),
+	}
+
+	data, status, err := nc.DoRaw("PUT", notesAPI+"/"+noteID, bodyData, headers)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+
+	return mcp.NewToolResultText(fmt.Sprintf("Appended content to note %s", noteID)), nil
+}
+
+func (s *service) remove(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
+	noteID := req.GetString("note_id", "")
+	_, status, err := nc.DoJSON("DELETE", notesAPI+"/"+noteID, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK && status != http.StatusNoContent {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d deleting note %s", status, noteID)), nil
+	}
+	return mcp.NewToolResultText(fmt.Sprintf("Note %s deleted", noteID)), nil
+}
+
+func (s *service) search(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
+	query := strings.ToLower(req.GetString("query", ""))
+
+	data, status, err := nc.DoJSON("GET", notesAPI, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+
+	var notes []map[string]any
+	json.Unmarshal(data, &notes)
+
+	var results []map[string]any
+	for _, n := range notes {
+		title, _ := n["title"].(string)
+		content, _ := n["content"].(string)
+		if strings.Contains(strings.ToLower(title), query) || strings.Contains(strings.ToLower(content), query) {
+			results = append(results, map[string]any{
+				"id":       n["id"],
+				"title":    n["title"],
+				"category": n["category"],
+			})
+		}
+	}
+
+	if len(results) == 0 {
+		return mcp.NewToolResultText("No matching notes found"), nil
+	}
+
+	b, _ := json.MarshalIndent(results, "", "  ")
+	return mcp.NewToolResultText(string(b)), nil
+}
+
+func (s *service) getAttachment(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
+	noteID := req.GetString("note_id", "")
+	filename := req.GetString("filename", "")
+
+	noteData, status, err := nc.DoJSON("GET", notesAPI+"/"+noteID, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d fetching note", status)), nil
+	}
+
+	var note map[string]any
+	json.Unmarshal(noteData, &note)
+	category, _ := note["category"].(string)
+
+	path := fmt.Sprintf("/remote.php/webdav/Notes/%s/.attachments.%s/%s", category, noteID, filename)
+	data, status, err := nc.DoRaw("GET", path, nil, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d fetching attachment", status)), nil
+	}
+
+	return mcp.NewToolResultText(fmt.Sprintf("Attachment %s (%d bytes)", filename, len(data))), nil
+}
+
+func Tools(reg *nextcloud.Registry) []server.ServerTool {
+	s := &service{reg: reg}
+	ip := mcp.WithString("instance", mcp.Description("Instance name"))
+
+	return []server.ServerTool{
+		{
+			Tool: mcp.NewTool("nc_notes_list",
+				mcp.WithDescription("List all notes"),
+				ip,
+			),
+			Handler: s.list,
+		},
+		{
+			Tool: mcp.NewTool("nc_notes_get",
+				mcp.WithDescription("Get a note by ID, including full content and etag"),
+				mcp.WithString("note_id", mcp.Description("Note ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.get,
+		},
+		{
+			Tool: mcp.NewTool("nc_notes_create",
+				mcp.WithDescription("Create a new note"),
+				mcp.WithString("title", mcp.Description("Note title"), mcp.Required()),
+				mcp.WithString("content", mcp.Description("Note content (markdown)"), mcp.Required()),
+				mcp.WithString("category", mcp.Description("Note category")),
+				ip,
+			),
+			Handler: s.create,
+		},
+		{
+			Tool: mcp.NewTool("nc_notes_update",
+				mcp.WithDescription("Update an existing note (requires etag from nc_notes_get)"),
+				mcp.WithString("note_id", mcp.Description("Note ID"), mcp.Required()),
+				mcp.WithString("etag", mcp.Description("Current ETag for conflict detection"), mcp.Required()),
+				mcp.WithString("title", mcp.Description("New title")),
+				mcp.WithString("content", mcp.Description("New content")),
+				mcp.WithString("category", mcp.Description("New category")),
+				ip,
+			),
+			Handler: s.update,
+		},
+		{
+			Tool: mcp.NewTool("nc_notes_append",
+				mcp.WithDescription("Append content to an existing note"),
+				mcp.WithString("note_id", mcp.Description("Note ID"), mcp.Required()),
+				mcp.WithString("content", mcp.Description("Content to append"), mcp.Required()),
+				ip,
+			),
+			Handler: s.appendContent,
+		},
+		{
+			Tool: mcp.NewTool("nc_notes_delete",
+				mcp.WithDescription("Delete a note permanently"),
+				mcp.WithString("note_id", mcp.Description("Note ID"), mcp.Required()),
+				ip,
+			),
+			Handler: s.remove,
+		},
+		{
+			Tool: mcp.NewTool("nc_notes_search",
+				mcp.WithDescription("Search notes by title or content"),
+				mcp.WithString("query", mcp.Description("Search query"), mcp.Required()),
+				ip,
+			),
+			Handler: s.search,
+		},
+		{
+			Tool: mcp.NewTool("nc_notes_get_attachment",
+				mcp.WithDescription("Get an attachment from a note via WebDAV"),
+				mcp.WithString("note_id", mcp.Description("Note ID"), mcp.Required()),
+				mcp.WithString("filename", mcp.Description("Attachment filename"), mcp.Required()),
+				ip,
+			),
+			Handler: s.getAttachment,
+		},
+	}
+}
