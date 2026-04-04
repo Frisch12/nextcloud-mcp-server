@@ -173,6 +173,9 @@ func taskTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_tasks_list",
 				mcp.WithDescription("List tasks (VTODO) from a calendar/task list"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("calendar_name", mcp.Description("Calendar/task list name"), mcp.Required()),
 				mcp.WithString("status_filter", mcp.Description("Filter by status: NEEDS-ACTION, IN-PROCESS, COMPLETED, CANCELLED")),
 				ip,
@@ -184,6 +187,9 @@ func taskTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_tasks_create",
 				mcp.WithDescription("Create a new task"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("calendar_name", mcp.Description("Calendar/task list name"), mcp.Required()),
 				mcp.WithString("summary", mcp.Description("Task summary/title"), mcp.Required()),
 				mcp.WithString("description", mcp.Description("Task description")),
@@ -200,6 +206,9 @@ func taskTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_tasks_update",
 				mcp.WithDescription("Update an existing task"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("calendar_name", mcp.Description("Calendar/task list name"), mcp.Required()),
 				mcp.WithString("task_uid", mcp.Description("Task UID"), mcp.Required()),
 				mcp.WithString("summary", mcp.Description("New summary")),
@@ -217,6 +226,9 @@ func taskTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_tasks_delete",
 				mcp.WithDescription("Delete a task"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("calendar_name", mcp.Description("Calendar/task list name"), mcp.Required()),
 				mcp.WithString("task_uid", mcp.Description("Task UID"), mcp.Required()),
 				ip,

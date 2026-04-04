@@ -530,6 +530,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_list_boards",
 				mcp.WithDescription("List all Deck boards"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				ip,
 			),
 			Handler: s.listBoards,
@@ -537,6 +540,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_get_board",
 				mcp.WithDescription("Get details of a Deck board"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				ip,
 			),
@@ -545,6 +551,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_create_board",
 				mcp.WithDescription("Create a new Deck board"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("title", mcp.Description("Board title"), mcp.Required()),
 				mcp.WithString("color", mcp.Description("Hex color without # (e.g. FF0000)"), mcp.Required()),
 				ip,
@@ -554,6 +563,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_delete_board",
 				mcp.WithDescription("Delete a Deck board"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				ip,
 			),
@@ -565,6 +577,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_list_stacks",
 				mcp.WithDescription("List all stacks in a Deck board"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				ip,
 			),
@@ -573,6 +588,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_get_stack",
 				mcp.WithDescription("Get details of a specific stack"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
 				ip,
@@ -582,6 +600,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_create_stack",
 				mcp.WithDescription("Create a new stack in a Deck board"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("title", mcp.Description("Stack title"), mcp.Required()),
 				mcp.WithString("order", mcp.Description("Sort order (number)")),
@@ -592,6 +613,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_update_stack",
 				mcp.WithDescription("Update a stack's title or order"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
 				mcp.WithString("title", mcp.Description("New title")),
@@ -603,6 +627,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_delete_stack",
 				mcp.WithDescription("Delete a stack from a board"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
 				ip,
@@ -615,6 +642,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_list_cards",
 				mcp.WithDescription("List all cards in a stack"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
 				ip,
@@ -624,6 +654,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_get_card",
 				mcp.WithDescription("Get details of a specific card"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
 				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
@@ -634,6 +667,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_create_card",
 				mcp.WithDescription("Create a new card in a stack"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
 				mcp.WithString("title", mcp.Description("Card title"), mcp.Required()),
@@ -647,6 +683,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_update_card",
 				mcp.WithDescription("Update a card's properties"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
 				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
@@ -661,6 +700,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_delete_card",
 				mcp.WithDescription("Delete a card"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
 				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
@@ -671,6 +713,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_archive_card",
 				mcp.WithDescription("Archive a card"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
 				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
@@ -681,6 +726,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_unarchive_card",
 				mcp.WithDescription("Unarchive a card"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
 				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
@@ -691,6 +739,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_reorder_card",
 				mcp.WithDescription("Move a card to a different stack or position"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Current stack ID"), mcp.Required()),
 				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
@@ -706,6 +757,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_list_labels",
 				mcp.WithDescription("List all labels in a board"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				ip,
 			),
@@ -714,6 +768,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_create_label",
 				mcp.WithDescription("Create a new label in a board"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("title", mcp.Description("Label title"), mcp.Required()),
 				mcp.WithString("color", mcp.Description("Hex color without # (e.g. 31CC7C)"), mcp.Required()),
@@ -724,6 +781,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_update_label",
 				mcp.WithDescription("Update a label's title or color"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("label_id", mcp.Description("Label ID"), mcp.Required()),
 				mcp.WithString("title", mcp.Description("New title")),
@@ -735,6 +795,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_delete_label",
 				mcp.WithDescription("Delete a label from a board"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("label_id", mcp.Description("Label ID"), mcp.Required()),
 				ip,
@@ -747,6 +810,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_assign_label",
 				mcp.WithDescription("Assign a label to a card"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
 				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
@@ -758,6 +824,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_remove_label",
 				mcp.WithDescription("Remove a label from a card"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
 				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
@@ -769,6 +838,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_assign_user",
 				mcp.WithDescription("Assign a user to a card"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
 				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),
@@ -780,6 +852,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_deck_unassign_user",
 				mcp.WithDescription("Unassign a user from a card"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("board_id", mcp.Description("Board ID"), mcp.Required()),
 				mcp.WithString("stack_id", mcp.Description("Stack ID"), mcp.Required()),
 				mcp.WithString("card_id", mcp.Description("Card ID"), mcp.Required()),

@@ -77,7 +77,12 @@ func main() {
 
 func registerLoader(srv *server.MCPServer, reg *nextcloud.Registry, name, desc string, tools func(*nextcloud.Registry) []server.ServerTool) {
 	srv.AddTool(
-		mcp.NewTool(name, mcp.WithDescription(desc)),
+		mcp.NewTool(name,
+			mcp.WithDescription(desc),
+			mcp.WithReadOnlyHintAnnotation(false),
+			mcp.WithDestructiveHintAnnotation(false),
+			mcp.WithOpenWorldHintAnnotation(false),
+		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			session := server.ClientSessionFromContext(ctx)
 			if session == nil {
@@ -97,6 +102,9 @@ func registerConfigTools(srv *server.MCPServer, reg *nextcloud.Registry) {
 	srv.AddTool(
 		mcp.NewTool("nc_config_add_instance",
 			mcp.WithDescription("Add or update a Nextcloud instance"),
+			mcp.WithReadOnlyHintAnnotation(false),
+			mcp.WithDestructiveHintAnnotation(false),
+			mcp.WithOpenWorldHintAnnotation(false),
 			mcp.WithString("name", mcp.Description("Instance name"), mcp.Required()),
 			mcp.WithString("host", mcp.Description("Nextcloud URL"), mcp.Required()),
 			mcp.WithString("username", mcp.Description("Username"), mcp.Required()),
@@ -123,6 +131,9 @@ func registerConfigTools(srv *server.MCPServer, reg *nextcloud.Registry) {
 	srv.AddTool(
 		mcp.NewTool("nc_config_remove_instance",
 			mcp.WithDescription("Remove a Nextcloud instance"),
+			mcp.WithReadOnlyHintAnnotation(false),
+			mcp.WithDestructiveHintAnnotation(true),
+			mcp.WithOpenWorldHintAnnotation(false),
 			mcp.WithString("name", mcp.Description("Instance name"), mcp.Required()),
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -137,6 +148,9 @@ func registerConfigTools(srv *server.MCPServer, reg *nextcloud.Registry) {
 	srv.AddTool(
 		mcp.NewTool("nc_config_list_instances",
 			mcp.WithDescription("List configured instances (* = default)"),
+			mcp.WithReadOnlyHintAnnotation(true),
+			mcp.WithDestructiveHintAnnotation(false),
+			mcp.WithOpenWorldHintAnnotation(false),
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return mcp.NewToolResultText(reg.ListInstances()), nil
@@ -146,6 +160,9 @@ func registerConfigTools(srv *server.MCPServer, reg *nextcloud.Registry) {
 	srv.AddTool(
 		mcp.NewTool("nc_config_set_default",
 			mcp.WithDescription("Set the default instance"),
+			mcp.WithReadOnlyHintAnnotation(false),
+			mcp.WithDestructiveHintAnnotation(false),
+			mcp.WithOpenWorldHintAnnotation(false),
 			mcp.WithString("name", mcp.Description("Instance name"), mcp.Required()),
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {

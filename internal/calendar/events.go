@@ -602,6 +602,9 @@ func eventTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_calendar_list",
 				mcp.WithDescription("List all calendars"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				ip,
 			),
 			Handler: s.listCalendars,
@@ -611,6 +614,9 @@ func eventTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_calendar_manage",
 				mcp.WithDescription("Create or delete a calendar"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("action", mcp.Description("'create' or 'delete'"), mcp.Required()),
 				mcp.WithString("calendar_name", mcp.Description("Calendar name (URL slug)"), mcp.Required()),
 				mcp.WithString("display_name", mcp.Description("Display name (for create)")),
@@ -625,6 +631,9 @@ func eventTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_calendar_create_event",
 				mcp.WithDescription("Create a calendar event"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("calendar_name", mcp.Description("Calendar name"), mcp.Required()),
 				mcp.WithString("title", mcp.Description("Event title"), mcp.Required()),
 				mcp.WithString("start_datetime", mcp.Description("Start: ISO format '2025-01-15T14:00:00' or date-only '2025-01-15'"), mcp.Required()),
@@ -646,6 +655,9 @@ func eventTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_calendar_list_events",
 				mcp.WithDescription("List events in a calendar within a date range"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("calendar_name", mcp.Description("Calendar name"), mcp.Required()),
 				mcp.WithString("start_date", mcp.Description("Start date (YYYY-MM-DD)")),
 				mcp.WithString("end_date", mcp.Description("End date (YYYY-MM-DD)")),
@@ -658,6 +670,9 @@ func eventTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_calendar_get_event",
 				mcp.WithDescription("Get a specific event by UID"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("calendar_name", mcp.Description("Calendar name"), mcp.Required()),
 				mcp.WithString("event_uid", mcp.Description("Event UID"), mcp.Required()),
 				ip,
@@ -669,6 +684,9 @@ func eventTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_calendar_update_event",
 				mcp.WithDescription("Update an existing event. Fetches current version, applies changes, and saves"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("calendar_name", mcp.Description("Calendar name"), mcp.Required()),
 				mcp.WithString("event_uid", mcp.Description("Event UID"), mcp.Required()),
 				mcp.WithString("title", mcp.Description("New title")),
@@ -687,6 +705,9 @@ func eventTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_calendar_delete_event",
 				mcp.WithDescription("Delete a calendar event"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("calendar_name", mcp.Description("Calendar name"), mcp.Required()),
 				mcp.WithString("event_uid", mcp.Description("Event UID"), mcp.Required()),
 				ip,
@@ -698,6 +719,9 @@ func eventTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_calendar_upcoming",
 				mcp.WithDescription("Get upcoming events in the next N days across all calendars"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("days_ahead", mcp.Description("Number of days to look ahead (default 7)")),
 				mcp.WithString("calendar_name", mcp.Description("Specific calendar (empty = all calendars)")),
 				mcp.WithString("limit", mcp.Description("Max events to return (default 20)")),
@@ -710,6 +734,9 @@ func eventTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_calendar_find_availability",
 				mcp.WithDescription("Find available time slots for scheduling meetings"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("duration_minutes", mcp.Description("Required meeting duration in minutes"), mcp.Required()),
 				mcp.WithString("date_range_start", mcp.Description("Start date (YYYY-MM-DD, default today)")),
 				mcp.WithString("date_range_end", mcp.Description("End date (YYYY-MM-DD, default +7 days)")),
@@ -724,6 +751,9 @@ func eventTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_calendar_bulk_operations",
 				mcp.WithDescription("Bulk update or delete events matching filter criteria"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("operation", mcp.Description("'delete' or 'update'"), mcp.Required()),
 				mcp.WithString("calendar_name", mcp.Description("Calendar to operate on"), mcp.Required()),
 				mcp.WithString("title_contains", mcp.Description("Filter: title must contain this text")),

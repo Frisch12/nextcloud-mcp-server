@@ -271,6 +271,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_files_list",
 				mcp.WithDescription("List files and directories in a path. Returns name, type, size, and modification time"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("path", mcp.Description("Directory path (empty for root)")),
 				ip,
 			),
@@ -281,6 +284,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_files_read",
 				mcp.WithDescription("Read file content. Text files return UTF-8 text, binary files return base64"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("path", mcp.Description("File path"), mcp.Required()),
 				ip,
 			),
@@ -291,6 +297,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_files_write",
 				mcp.WithDescription("Write content to a file. Creates or overwrites"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("path", mcp.Description("File path"), mcp.Required()),
 				mcp.WithString("content", mcp.Description("File content (text, or base64 with content_type ending in ';base64')"), mcp.Required()),
 				mcp.WithString("content_type", mcp.Description("MIME type (e.g., 'text/plain'). Add ';base64' suffix for binary")),
@@ -303,6 +312,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_files_mkdir",
 				mcp.WithDescription("Create a directory"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("path", mcp.Description("Directory path"), mcp.Required()),
 				ip,
 			),
@@ -313,6 +325,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_files_delete",
 				mcp.WithDescription("Delete a file or directory"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("path", mcp.Description("Path to delete"), mcp.Required()),
 				ip,
 			),
@@ -323,6 +338,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_files_move",
 				mcp.WithDescription("Move or rename a file/directory"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("source_path", mcp.Description("Source path"), mcp.Required()),
 				mcp.WithString("destination_path", mcp.Description("Destination path"), mcp.Required()),
 				mcp.WithBoolean("overwrite", mcp.Description("Overwrite if destination exists")),
@@ -335,6 +353,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_files_copy",
 				mcp.WithDescription("Copy a file/directory"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("source_path", mcp.Description("Source path"), mcp.Required()),
 				mcp.WithString("destination_path", mcp.Description("Destination path"), mcp.Required()),
 				mcp.WithBoolean("overwrite", mcp.Description("Overwrite if destination exists")),
@@ -347,6 +368,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_files_search",
 				mcp.WithDescription("Search for files by name pattern, MIME type, or favorites"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("name_pattern", mcp.Description("File name pattern with %% wildcard (e.g., '%%report%%')")),
 				mcp.WithString("mime_type", mcp.Description("MIME type with %% wildcard (e.g., 'image/%%')")),
 				mcp.WithBoolean("only_favorites", mcp.Description("Only return favorited files")),

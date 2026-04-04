@@ -105,6 +105,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_search_providers",
 				mcp.WithDescription("List available search providers on the Nextcloud instance"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				ip,
 			),
 			Handler: s.listProviders,
@@ -112,6 +115,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_search",
 				mcp.WithDescription("Search a specific provider (e.g. files, notes, deck, calendar_event, contacts)"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("provider", mcp.Description("Search provider ID (use nc_search_providers to list)"), mcp.Required()),
 				mcp.WithString("query", mcp.Description("Search query"), mcp.Required()),
 				mcp.WithString("cursor", mcp.Description("Pagination cursor from previous results")),
@@ -123,6 +129,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_search_all",
 				mcp.WithDescription("Search across all available providers at once, results grouped by provider"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("query", mcp.Description("Search query"), mcp.Required()),
 				mcp.WithString("limit", mcp.Description("Max results per provider (default 5)")),
 				ip,

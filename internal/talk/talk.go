@@ -175,6 +175,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_talk_list_conversations",
 				mcp.WithDescription("List all Talk conversations"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				ip,
 			),
 			Handler: s.listConversations,
@@ -182,6 +185,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_talk_get_conversation",
 				mcp.WithDescription("Get details of a specific conversation"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("token", mcp.Description("Conversation token"), mcp.Required()),
 				ip,
 			),
@@ -190,6 +196,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_talk_create_conversation",
 				mcp.WithDescription("Create a new Talk conversation"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("room_type", mcp.Description("Room type: 1=one-to-one, 2=group, 3=public"), mcp.Required()),
 				mcp.WithString("room_name", mcp.Description("Room name (required for group/public)"), mcp.Required()),
 				mcp.WithString("invite", mcp.Description("User ID to invite (for one-to-one)")),
@@ -200,6 +209,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_talk_leave_conversation",
 				mcp.WithDescription("Leave a Talk conversation"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("token", mcp.Description("Conversation token"), mcp.Required()),
 				ip,
 			),
@@ -208,6 +220,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_talk_send_message",
 				mcp.WithDescription("Send a message to a Talk conversation"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("token", mcp.Description("Conversation token"), mcp.Required()),
 				mcp.WithString("message", mcp.Description("Message text"), mcp.Required()),
 				mcp.WithString("reply_to", mcp.Description("Message ID to reply to")),
@@ -218,6 +233,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_talk_read_messages",
 				mcp.WithDescription("Read messages from a Talk conversation"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("token", mcp.Description("Conversation token"), mcp.Required()),
 				mcp.WithString("limit", mcp.Description("Max messages to return (default 50)")),
 				mcp.WithString("look_into_future", mcp.Description("0=history, 1=new messages (default 0)")),
@@ -228,6 +246,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_talk_delete_message",
 				mcp.WithDescription("Delete a message from a conversation"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("token", mcp.Description("Conversation token"), mcp.Required()),
 				mcp.WithString("message_id", mcp.Description("Message ID"), mcp.Required()),
 				ip,
@@ -237,6 +258,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool: mcp.NewTool("nc_talk_add_participant",
 				mcp.WithDescription("Add a participant to a conversation"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("token", mcp.Description("Conversation token"), mcp.Required()),
 				mcp.WithString("new_participant", mcp.Description("User ID to add"), mcp.Required()),
 				ip,
