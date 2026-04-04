@@ -10,6 +10,16 @@ Get the Nextcloud MCP server running and connected in under 5 minutes.
 
 ## Steps
 
+### 0. Quick Setup (optional)
+
+Run the setup script to create the config directory and add your first Nextcloud instance interactively:
+
+```bash
+./setup.sh
+```
+
+Then skip to step 2.
+
 ### 1. Build the Server
 
 ```bash
@@ -56,7 +66,7 @@ Or create the config file manually at `~/.config/nextcloud-mcp/config.json`:
 }
 ```
 
-> **Expected result:** The tool returns `Instance "home" added`.
+> **Expected result:** The tool returns `Instance "home" added (host: https://cloud.example.com, user: your-username)`.
 
 ### 4. Verify the Connection
 
@@ -68,6 +78,9 @@ Call the `nc_notes_list` tool (or any list tool).
 
 Add the server to your MCP client configuration.
 The MCP endpoint is `POST http://localhost:8080/mcp` using the Streamable HTTP transport.
+
+The server uses `WithStateful(true)`, which means tool registrations are scoped to a session.
+Your MCP client must maintain a persistent connection (not reconnect on every request) so that domain tools loaded by a loader stub remain available for subsequent calls.
 
 Example for Claude Code (`.mcp.json`):
 

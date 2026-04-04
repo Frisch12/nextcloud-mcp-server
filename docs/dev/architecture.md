@@ -11,69 +11,72 @@
 
 ## System Overview
 
-The Nextcloud MCP server is a stateless HTTP service that translates MCP tool calls into Nextcloud API requests.
+The Nextcloud MCP server is a stateful HTTP service that translates MCP tool calls into Nextcloud API requests.
 It acts as a protocol bridge: MCP clients (AI assistants) call tools via Streamable HTTP, and the server maps each tool to the appropriate Nextcloud API (REST, OCS, WebDAV, CalDAV, or CardDAV).
 
 The server supports multiple Nextcloud instances simultaneously, with a named configuration system and a thread-safe client registry.
+Domain tools are registered lazily — only loader stubs are visible at startup; full domain tool sets are loaded per-session on demand.
 
 ## Components
 
-### main.go -- Entry Point
+### main.go — Entry Point
 
 - Parses `--port` CLI argument.
 - Loads config from disk via `LoadConfig`.
 - Creates the `Registry` (client pool).
-- Registers all tool groups on the `MCPServer`.
-- Starts the HTTP server with the MCP endpoint (`/mcp`) and health check (`/health`).
+- Registers the 4 config tools and 7 domain loader stubs on the `MCPServer`.
+- Starts the stateful HTTP server (`WithStateful(true)`) with the MCP endpoint (`/mcp`) and health check (`/health`).
 
-### config.go -- Configuration
+### internal/nextcloud/config.go — Configuration
 
 - **Purpose:** Persist and manage Nextcloud instance credentials.
 - **Data model:** `Config` holds a map of `InstanceConfig` (host, username, password, insecure flag) plus a `default_instance` name.
 - **Storage:** JSON file at `~/.config/nextcloud-mcp/config.json` (overridable via `NEXTCLOUD_MCP_CONFIG`).
-- **File permissions:** Config directory `0700`, config file `0600` -- credentials are stored in plaintext, so file permissions are the security boundary.
+- **File permissions:** Config directory `0700`, config file `0600` — credentials are stored in plaintext, so file permissions are the security boundary.
 
-### client.go -- HTTP Client
+### internal/nextcloud/client.go — HTTP Client
 
 - **Purpose:** Send authenticated HTTP requests to a single Nextcloud instance.
+- **Type:** `Client` struct (created via `NewClient`).
 - **Auth:** HTTP Basic Auth on every request.
 - **Request methods:**
-  - `doJSON` -- JSON request/response (Notes API, Deck API)
-  - `doOCS` -- OCS envelope: adds `OCS-APIRequest: true` header, unwraps `{"ocs": {"meta": ..., "data": ...}}` envelope, validates meta status code (Talk API, Search API)
-  - `doXML` -- XML body with custom headers (CalDAV, CardDAV, WebDAV)
-  - `doRaw` -- Raw bytes with custom headers (file uploads, iCal/vCard PUT)
+  - `DoJSON` — JSON request/response (Notes API, Deck API)
+  - `DoOCS` — OCS envelope: adds `OCS-APIRequest: true` header, unwraps `{"ocs": {"meta": ..., "data": ...}}` envelope, validates meta status code (Talk API, Search API)
+  - `DoXML` — XML body with custom headers (CalDAV, CardDAV, WebDAV)
+  - `DoRaw` — Raw bytes with custom headers (file uploads, iCal/vCard PUT)
 - **TLS:** Supports `InsecureSkipVerify` for self-signed certificates.
 - **Timeout:** 30 seconds per request.
 
-### registry.go -- Multi-Instance Management
+### internal/nextcloud/registry.go — Multi-Instance Management
 
-- **Purpose:** Thread-safe pool of `NextcloudClient` instances, keyed by name.
+- **Purpose:** Thread-safe pool of `Client` instances, keyed by name.
 - **Concurrency:** `sync.RWMutex` protects all read/write operations.
 - **Default resolution:** When a tool omits `instance`, the registry returns the client for `config.DefaultInstance`.
 - **Persistence:** Every add/remove/set-default operation writes the updated config to disk immediately.
 
-### Domain Files (One Per Nextcloud Feature)
+### Domain Packages (One Per Nextcloud Feature)
 
-Each domain file follows the same pattern: a `registerXxxTools` function that adds tools to the MCPServer.
+Each domain package lives under `internal/` and exports a single `Tools(*nextcloud.Registry) []server.ServerTool` function.
+Handlers are methods on an unexported `service` struct, keeping the public API minimal.
 
-| File | Domain | Nextcloud API | Tool Count |
-|------|--------|---------------|------------|
-| `notes.go` | Notes | REST `/apps/notes/api/v1/notes` | 8 |
-| `deck.go` | Deck | REST `/apps/deck/api/v1.0` | 22 |
-| `talk.go` | Talk | OCS `/ocs/v2.php/apps/spreed/api/v4` | 8 |
-| `search.go` | Search | OCS `/ocs/v2.php/search/providers` | 3 |
-| `calendar.go` | Calendar | CalDAV `/remote.php/dav/calendars/{user}` | 11 |
-| `tasks.go` | Tasks | CalDAV `/remote.php/dav/calendars/{user}` (VTODO) | 4 |
-| `files.go` | Files | WebDAV `/remote.php/webdav` | 11 |
-| `contacts.go` | Contacts | CardDAV `/remote.php/dav/addressbooks/users/{user}` | 6 |
+| Package path | Domain | Nextcloud API | Tool count |
+|---|---|---|---|
+| `internal/notes/notes.go` | Notes | REST `/apps/notes/api/v1/notes` | 8 |
+| `internal/deck/deck.go` | Deck | REST `/apps/deck/api/v1.0` | 25 |
+| `internal/talk/talk.go` | Talk | OCS `/ocs/v2.php/apps/spreed/api/v4` | 8 |
+| `internal/search/search.go` | Search | OCS `/ocs/v2.php/search/providers` | 3 |
+| `internal/calendar/events.go` | Calendar | CalDAV `/remote.php/dav/calendars/{user}` | 10 |
+| `internal/calendar/tasks.go` | Tasks | CalDAV `/remote.php/dav/calendars/{user}` (VTODO) | 4 |
+| `internal/files/files.go` | Files | WebDAV `/remote.php/webdav` | 8 |
+| `internal/contacts/contacts.go` | Contacts | CardDAV `/remote.php/dav/addressbooks/users/{user}` | 6 |
 
 ### Protocol Helpers
 
-| File | Purpose |
-|------|---------|
-| `xml.go` | WebDAV/CalDAV/CardDAV XML request builders (`PROPFIND`, `REPORT`, `MKCALENDAR`, `SEARCH`, `MKCOL`) and response parser (`Multistatus` XML deserialization) |
-| `ical.go` | iCalendar (RFC 5545) builder for `VEVENT`/`VTODO`, parser with line unfolding, property updater for in-place edits |
-| `vcard.go` | vCard 4.0 builder and parser with line unfolding, property updater for in-place edits |
+| Package path | Purpose |
+|---|---|
+| `internal/dav/xml.go` | WebDAV/CalDAV/CardDAV XML request builders (`PROPFIND`, `REPORT`, `MKCALENDAR`, `SEARCH`, `MKCOL`) and response parser (`Multistatus` XML deserialization) |
+| `internal/dav/ical.go` | iCalendar (RFC 5545) builder for `VEVENT`/`VTODO`, parser with line unfolding, property updater for in-place edits |
+| `internal/dav/vcard.go` | vCard 4.0 builder and parser with line unfolding, property updater for in-place edits |
 
 ## Data Flow
 
@@ -86,22 +89,39 @@ MCP Client (AI)
   v
 main.go (MCPServer + HTTP mux)
   |
-  | route to tool handler
+  | route to tool handler (method on service struct)
   v
-domain file (e.g., notes.go)
+domain package (e.g., internal/notes/notes.go)
   |
   | 1. reg.GetClient(instance) -> resolve named instance
-  | 2. nc.doJSON / doOCS / doXML / doRaw -> send to Nextcloud
+  | 2. nc.DoJSON / DoOCS / DoXML / DoRaw -> send to Nextcloud
   v
 Nextcloud Server
   |
   | HTTP response (JSON / XML / raw)
   v
-domain file
+domain package
   |
   | parse, transform, format as JSON text
   v
 MCP Client (receives tool result)
+```
+
+### Lazy Tool Loading Flow
+
+```
+MCP Client calls loader stub (e.g., nc_notes)
+  |
+  v
+main.go registerLoader handler
+  |
+  | 1. Resolve session from context (ClientSessionFromContext)
+  | 2. Call domain Tools(reg) to build []server.ServerTool
+  | 3. srv.AddSessionTools(sessionID, tools...)
+  | 4. srv.DeleteSessionTools(sessionID, loaderName)
+  | 5. Notify client via tools/list_changed
+  v
+Domain tools now visible only in this session
 ```
 
 ### Config Modification Flow
@@ -117,7 +137,7 @@ registry.AddInstance()
   |
   | 1. Lock mutex
   | 2. Update Config.Instances map
-  | 3. Create new NextcloudClient
+  | 3. Create new Client via NewClient(inst)
   | 4. SaveConfig to disk (JSON, 0600 permissions)
   | 5. Unlock mutex
   v
@@ -127,7 +147,7 @@ Config persisted, client ready for use
 ## Technology Stack
 
 | Layer | Technology | Purpose |
-|-------|-----------|---------|
+|---|---|---|
 | Language | Go 1.24 | Static binary, minimal memory |
 | MCP SDK | mcp-go v0.46.0 | MCP server framework (Streamable HTTP) |
 | HTTP | net/http (stdlib) | HTTP server and client |
@@ -148,7 +168,7 @@ Standard REST with JSON bodies. No special headers required.
 
 Nextcloud's OCS API requires the `OCS-APIRequest: true` header.
 Responses are wrapped in `{"ocs": {"meta": {...}, "data": ...}}`.
-The `doOCS` method handles this envelope transparently.
+The `DoOCS` method handles this envelope transparently.
 Success status codes: `100` (OCS v1) or `200` (OCS v2).
 
 ### WebDAV (Files)
@@ -167,13 +187,36 @@ Extensions of WebDAV for calendar and contact data:
 
 ## Key Design Decisions
 
-### Flat Package Structure
+### Internal Package Structure
 
-All code lives in `package main` at the project root. This is intentional for a focused, single-purpose server with no reusable library concerns. Each domain gets its own file for readability without introducing package boundaries.
+All domain code lives under `internal/` with one package per Nextcloud feature.
+Infrastructure code (client, config, registry) is in `internal/nextcloud/`.
+Protocol helpers (iCal, vCard, WebDAV XML) are in `internal/dav/`.
+This prevents accidental imports and enforces clear boundaries.
 
-### Stateless Server
+### Stateful Server with Lazy Tool Loading
 
-The server holds no session state. The MCP endpoint runs with `WithStateful(false)`. Every tool call is independent -- the only shared state is the in-memory client registry (which mirrors what is on disk).
+The server uses `WithStateful(true)` so each MCP session has its own tool set.
+Only 11 tools are registered globally at startup: 4 config tools and 7 loader stubs.
+When a client calls a loader stub, the corresponding domain's `Tools()` function builds the full tool list and registers it into that session only via `AddSessionTools`.
+The loader stub then removes itself from the session.
+
+This keeps the initial tool list concise for MCP clients that display all available tools, and avoids loading domain code that the session never needs.
+A stateful (persistent) MCP connection is required — stateless connections cannot accumulate session-scoped tool registrations.
+
+### Tool Annotations
+
+Every tool carries MCP hint annotations to signal intent to clients:
+- `readOnly: true` — tool only reads data, no side effects
+- `destructive: true` — tool permanently deletes or overwrites data
+- `openWorld: true` — tool makes external network calls (to Nextcloud)
+
+### Service Struct Pattern
+
+Each domain package defines a private `service` struct holding a `*nextcloud.Registry`.
+Tool handler functions are methods on this struct (`func (s *service) list(...)`).
+The exported `Tools` function instantiates one `service` per call and returns the full `[]server.ServerTool` slice.
+This keeps handler state isolated to a single `service` instance per session load.
 
 ### In-Place iCal/vCard Editing
 

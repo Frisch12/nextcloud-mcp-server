@@ -3,6 +3,11 @@
 Complete reference for all MCP tools exposed by the Nextcloud MCP server.
 Each tool is documented with parameters, behavior, required Nextcloud apps, and permissions.
 
+> **Lazy tool loading:** Only 11 tools are visible at connection time — 4 config tools and 7 domain loader stubs.
+> To access the tools for a domain, call the corresponding loader stub first (e.g., call `nc_notes` to load Notes tools, `nc_deck` to load Deck tools).
+> The loader registers the full domain tool set into your session and removes itself.
+> A persistent (stateful) MCP session is required.
+
 ## Table of Contents
 
 - [Configuration](#configuration)
@@ -37,7 +42,7 @@ Add or update a Nextcloud instance configuration.
 | `password` | string | Yes | App password |
 | `insecure` | boolean | No | Skip TLS certificate verification (for self-signed certs) |
 
-**Under the hood:** Updates the in-memory `Config.Instances` map, creates a new `NextcloudClient`, and writes the config to disk with `0600` permissions. If this is the first instance, it is automatically set as the default.
+**Under the hood:** Updates the in-memory `Config.Instances` map, creates a new `Client`, and writes the config to disk with `0600` permissions. If this is the first instance, it is automatically set as the default.
 
 ### nc_config_remove_instance
 
@@ -175,7 +180,7 @@ Get a specific attachment from a note.
 
 ---
 
-## Deck
+## Deck (25 tools)
 
 **Required app:** [Deck](https://apps.nextcloud.com/apps/deck)
 **Required permissions:** Board member or owner permissions (varies per operation).
@@ -669,7 +674,7 @@ Search across all available providers at once.
 
 ---
 
-## Calendar
+## Calendar (10 tools)
 
 **Required app:** None (CalDAV is a Nextcloud core feature).
 **Required permissions:** Calendar read/write permissions for the configured user.
@@ -722,7 +727,7 @@ Create a calendar event.
 | `reminder_minutes` | string | No | Minutes before event for reminder (default `15`) |
 | `instance` | string | No | Nextcloud instance name |
 
-**Under the hood:** Builds a VCALENDAR with a VEVENT component, generates a unique UID, and PUTs it as `text/calendar` to the CalDAV path. Date-only values use `DTSTART;VALUE=DATE`, datetime values use standard `DTSTART`. Attendees are added as `ATTENDEE;CN=...;RSVP=TRUE:mailto:...` properties.
+**Under the hood:** Builds a VCALENDAR with a VEVENT component, generates a unique UID, and PUTs it as `text/calendar` to the CalDAV path. Date-only values use `DTSTART;VALUE=DATE`, datetime values use standard `DTSTART`. Attendees are added as `ATTENDEE;CN=...;RSVP=TRUE:mailto:...` properties. When `reminder_minutes` is greater than 0, a VALARM component with `ACTION:DISPLAY` is appended inside the VEVENT.
 
 ### nc_calendar_list_events
 
@@ -779,24 +784,6 @@ Delete a calendar event.
 | `instance` | string | No | Nextcloud instance name |
 
 **Under the hood:** `DELETE /remote.php/dav/calendars/{username}/{calendar}/{uid}.ics`.
-
-### nc_calendar_create_meeting
-
-Quick meeting creation with smart defaults.
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `title` | string | Yes | Meeting title |
-| `date` | string | Yes | Date (YYYY-MM-DD) |
-| `time` | string | Yes | Start time (HH:MM) |
-| `duration_minutes` | string | No | Duration in minutes (default `60`) |
-| `calendar_name` | string | No | Calendar (default `personal`) |
-| `attendees` | string | No | Comma-separated email addresses |
-| `location` | string | No | Meeting location |
-| `description` | string | No | Meeting description/agenda |
-| `instance` | string | No | Nextcloud instance name |
-
-**Under the hood:** Combines `date` and `time` into a start datetime, calculates end time from duration, and creates a VEVENT with `STATUS: CONFIRMED`. Convenience wrapper around `nc_calendar_create_event`.
 
 ### nc_calendar_upcoming
 
@@ -916,7 +903,7 @@ Delete a task.
 
 ---
 
-## Files
+## Files (8 tools)
 
 **Required app:** None (WebDAV is a Nextcloud core feature).
 **Required permissions:** File read/write permissions for the configured user. Individual file/folder permissions (shares, group folders) are enforced by Nextcloud.
@@ -1022,44 +1009,6 @@ Search for files by name pattern, MIME type, or favorites.
 At least one search condition is required.
 
 **Under the hood:** `SEARCH /remote.php/webdav` with a WebDAV SEARCH XML body. Conditions are combined with `<d:and>` when multiple are specified. Search runs server-side.
-
-### nc_files_find_by_name
-
-Convenience wrapper to find files by name pattern.
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `pattern` | string | Yes | Name pattern with `%` wildcard (e.g., `%report%`) |
-| `scope` | string | No | Directory to search in (empty for all) |
-| `limit` | string | No | Max results |
-| `instance` | string | No | Nextcloud instance name |
-
-**Under the hood:** Calls `SEARCH` with a displayname `LIKE` condition. Shorthand for `nc_files_search` with only `name_pattern`.
-
-### nc_files_find_by_type
-
-Find files by MIME type.
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `mime_type` | string | Yes | MIME type with `%` wildcard (e.g., `image/%`) |
-| `scope` | string | No | Directory to search in (empty for all) |
-| `limit` | string | No | Max results |
-| `instance` | string | No | Nextcloud instance name |
-
-**Under the hood:** Calls `SEARCH` with a content-type `LIKE` condition.
-
-### nc_files_favorites
-
-List all favorite files.
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `scope` | string | No | Directory to search in (empty for all) |
-| `limit` | string | No | Max results |
-| `instance` | string | No | Nextcloud instance name |
-
-**Under the hood:** Calls `SEARCH` with `oc:favorite = 1` condition.
 
 ---
 

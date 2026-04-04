@@ -26,15 +26,35 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 
 ## Conventions and Patterns
 
-### One File Per Domain
+### One Package Per Domain
 
-- **What:** Each Nextcloud feature (notes, deck, talk, etc.) lives in its own `.go` file with a single `registerXxxTools` function.
-- **Why:** Clear ownership, easy navigation. Adding a new domain means adding a new file and one line in `main.go`.
-- **Example:** `notes.go` contains `registerNotesTools`, `deck.go` contains `registerDeckTools`.
+- **What:** Each Nextcloud feature lives in its own package under `internal/` (e.g., `internal/notes/`, `internal/deck/`). Each package exports a single `Tools(*nextcloud.Registry) []server.ServerTool` function.
+- **Why:** Clear ownership, easy navigation. Adding a new domain means adding a new package and one `registerLoader` call in `main.go`.
+- **Example:** `internal/notes/notes.go` exports `notes.Tools`, `internal/deck/deck.go` exports `deck.Tools`.
+
+### Service Struct Pattern
+
+- **What:** Each domain package defines a private `service` struct holding a `*nextcloud.Registry`. All tool handler functions are methods on this struct. The exported `Tools` function creates one `service` instance and builds the full `[]server.ServerTool` slice.
+- **Why:** Groups related handlers under a single receiver, avoids closure captures of mutable state, and keeps the package's public API to a single function.
+- **Example:**
+  ```go
+  type service struct { reg *nextcloud.Registry }
+  func (s *service) list(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) { ... }
+  func Tools(reg *nextcloud.Registry) []server.ServerTool {
+      s := &service{reg: reg}
+      return []server.ServerTool{{ Tool: mcp.NewTool("nc_notes_list", ...), Handler: s.list }, ...}
+  }
+  ```
+
+### Lazy Tool Loading
+
+- **What:** At startup only 11 tools are registered globally: 4 config tools and 7 loader stubs (`nc_notes`, `nc_deck`, etc.). Calling a loader stub invokes `srv.AddSessionTools` with that domain's full tool list and removes the stub from the session.
+- **Why:** Keeps the initial tool list concise. MCP clients that enumerate all available tools at connection time see only the loaders, not 70+ tools they may never need.
+- **Requirement:** A stateful MCP connection is required (`WithStateful(true)` on the server). Stateless connections cannot hold per-session tool registrations.
 
 ### Registry Pattern for Multi-Instance
 
-- **What:** All tool handlers receive a `*Registry` (not a direct client). They call `reg.GetClient(instance)` where `instance` comes from the tool's optional `instance` parameter.
+- **What:** All tool handlers receive a `*nextcloud.Registry` (not a direct client). They call `reg.GetClient(instance)` where `instance` comes from the tool's optional `instance` parameter.
 - **Why:** Supports multiple Nextcloud instances without duplicating tool definitions. Empty instance string resolves to the default.
 - **Example:** Every tool handler starts with `nc, err := reg.GetClient(req.GetString("instance", ""))`.
 
@@ -50,7 +70,7 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 
 ### OCS Envelope Unwrapping
 
-- **What:** The `doOCS` method on `NextcloudClient` automatically adds the `OCS-APIRequest: true` header, parses the `{"ocs": {"meta": ..., "data": ...}}` envelope, validates the meta status code, and returns only the `data` field.
+- **What:** The `DoOCS` method on `Client` automatically adds the `OCS-APIRequest: true` header, parses the `{"ocs": {"meta": ..., "data": ...}}` envelope, validates the meta status code, and returns only the `data` field.
 - **Why:** Every OCS endpoint uses this envelope. Handling it once in the client eliminates repetitive parsing in every tool handler.
 
 ### Compact Responses for List Operations
@@ -61,15 +81,16 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 ## Domain Glossary
 
 | Term | Meaning in This Project | Common Misunderstanding |
-|------|------------------------|------------------------|
-| Instance | A named Nextcloud server configuration (host + credentials) | Not a running process -- it is a config entry |
-| Registry | Thread-safe map of instance name to HTTP client | Not a service registry -- it is an in-memory client pool |
-| Tool | An MCP tool -- a function callable by AI assistants | Not a CLI command |
-| OCS | Nextcloud's "Open Collaboration Services" API envelope | Not a separate protocol -- it is a JSON wrapper over HTTP |
-| CalDAV | Calendar protocol (WebDAV extension for iCalendar) | Not a REST API -- uses PROPFIND/REPORT/PUT methods |
-| CardDAV | Contacts protocol (WebDAV extension for vCard) | Not a REST API -- uses PROPFIND/PUT/MKCOL methods |
-| Multistatus | XML response format for WebDAV/CalDAV/CardDAV listing operations | Not an error -- HTTP 207 is the success code for multi-resource responses |
-| ETag | Optimistic locking token for Notes API updates | Not a cache header in this context -- it is a conflict detection mechanism |
+|---|---|---|
+| Instance | A named Nextcloud server configuration (host + credentials) | Not a running process — it is a config entry |
+| Registry | Thread-safe map of instance name to HTTP client | Not a service registry — it is an in-memory client pool |
+| Tool | An MCP tool — a function callable by AI assistants | Not a CLI command |
+| Loader Tool | A stub tool (e.g., `nc_notes`) that registers a domain's full tool set into the current session when called, then removes itself | Not a tool that does Nextcloud work — its only job is to expand the tool list |
+| OCS | Nextcloud's "Open Collaboration Services" API envelope | Not a separate protocol — it is a JSON wrapper over HTTP |
+| CalDAV | Calendar protocol (WebDAV extension for iCalendar) | Not a REST API — uses PROPFIND/REPORT/PUT methods |
+| CardDAV | Contacts protocol (WebDAV extension for vCard) | Not a REST API — uses PROPFIND/PUT/MKCOL methods |
+| Multistatus | XML response format for WebDAV/CalDAV/CardDAV listing operations | Not an error — HTTP 207 is the success code for multi-resource responses |
+| ETag | Optimistic locking token for Notes API updates | Not a cache header in this context — it is a conflict detection mechanism |
 | Stack | A column in a Deck board (e.g., "To Do", "Doing", "Done") | Not a tech stack |
 | Token | Conversation identifier in Talk (not an auth token) | Not a JWT or session token |
 
@@ -77,49 +98,49 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 
 ### Notes Search Is Client-Side
 
-- **Where:** `notes.go`, `nc_notes_search` tool
+- **Where:** `internal/notes/notes.go`, `nc_notes_search` tool
 - **What it looks like:** The search tool fetches ALL notes and filters in memory.
 - **Why it exists:** The Nextcloud Notes REST API has no server-side search endpoint. The `nc_notes_search` tool provides a convenient interface but is not efficient for large note collections.
 - **What to do:** For performance-critical searches, use `nc_search` with provider `notes` instead, which uses Nextcloud's server-side Unified Search.
 
 ### ETag Quoting for Notes Updates
 
-- **Where:** `notes.go`, `nc_notes_update` tool, line ~165
+- **Where:** `internal/notes/notes.go`, `nc_notes_update` tool
 - **What it looks like:** The ETag is wrapped in `fmt.Sprintf("%q", etag)` which adds escaped quotes.
 - **Why it exists:** The Notes API requires the `If-Match` header value to be a quoted string per HTTP spec. The ETag from the API response may or may not include quotes.
 - **What to do:** Do not change this formatting. If updates fail with 412 Precondition Failed, the ETag value has likely changed (concurrent modification).
 
 ### Calendar and Tasks Share the Same Path
 
-- **Where:** `calendar.go` and `tasks.go`
+- **Where:** `internal/calendar/events.go` and `internal/calendar/tasks.go`
 - **What it looks like:** Both use `calendarBasePath(nc)` which resolves to `/remote.php/dav/calendars/{username}`. Tasks are VTODOs stored in the same calendars as VEVENTs.
 - **Why it exists:** CalDAV stores both events and tasks in the same calendar collections. A "task list" in Nextcloud is just a calendar that happens to contain VTODOs.
 - **What to do:** Use the correct component type filter (`VEVENT` vs `VTODO`) in CalDAV queries. Both can coexist in the same calendar.
 
 ### Binary File Handling in Files
 
-- **Where:** `files.go`, `nc_files_read` and `nc_files_write`
+- **Where:** `internal/files/files.go`, `nc_files_read` and `nc_files_write`
 - **What it looks like:** Read returns base64 for non-UTF8 content. Write accepts base64 input when `content_type` ends with `;base64`.
 - **Why it exists:** MCP tool results are text-based. Binary files must be encoded to pass through the MCP protocol.
 - **What to do:** Always check if read content starts with `[binary,` prefix. For writing binary, set `content_type` to e.g. `image/png;base64`.
 
 ### WebDAV MOVE/COPY Requires Full URL Destination
 
-- **Where:** `files.go`, `nc_files_move` and `nc_files_copy`
-- **What it looks like:** The `Destination` header is constructed as `nc.baseURL + webdavPath + "/..."` (full URL, not relative path).
+- **Where:** `internal/files/files.go`, `nc_files_move` and `nc_files_copy`
+- **What it looks like:** The `Destination` header is constructed as `nc.BaseURL() + webdavPath + "/..."` (full URL, not relative path).
 - **Why it exists:** WebDAV spec requires the Destination header to be an absolute URL.
-- **What to do:** Do not change this to a relative path -- it will break.
+- **What to do:** Do not change this to a relative path — it will break.
 
 ## External Dependencies and Systems
 
 | System | Purpose | Limitations | Notes |
-|--------|---------|-------------|-------|
+|---|---|---|---|
 | Nextcloud | Target system for all operations | Requires app password (not regular password) | Minimum version not formally tested; uses stable APIs |
 | Notes app | Notes CRUD | Must be installed on the Nextcloud instance | REST API v1 |
 | Deck app | Kanban boards | Must be installed on the Nextcloud instance | REST API v1.0 |
 | Talk app (Spreed) | Chat/messaging | Must be installed on the Nextcloud instance | OCS API v4 |
-| Tasks app | Task management UI | Optional -- tasks work via CalDAV regardless | VTODOs are standard CalDAV |
-| Fulltextsearch | Content search in files | Optional -- degrades gracefully to filename search | Needs Elasticsearch/OpenSearch backend |
+| Tasks app | Task management UI | Optional — tasks work via CalDAV regardless | VTODOs are standard CalDAV |
+| Fulltextsearch | Content search in files | Optional — degrades gracefully to filename search | Needs Elasticsearch/OpenSearch backend |
 
 ## Anti-Patterns
 
@@ -127,7 +148,7 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 
 - **Do not:** Return `(nil, err)` from a tool handler function.
 - **Because:** MCP treats Go-level errors as transport failures, not user-visible messages. The AI assistant receives no useful information.
-- **Instead:** Return `(mcp.NewToolResultError(err.Error()), nil)` -- this sends the error message as a tool result that the AI can read and act on.
+- **Instead:** Return `(mcp.NewToolResultError(err.Error()), nil)` — this sends the error message as a tool result that the AI can read and act on.
 
 ### Do Not Parse Full Nextcloud Responses Into Structs
 
@@ -138,5 +159,5 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 ### Do Not Store State Between Tool Calls
 
 - **Do not:** Cache API responses, store session tokens, or maintain request context between tool invocations.
-- **Because:** The server is stateless by design. Each tool call is independent. Caching would introduce consistency issues with multi-client scenarios.
-- **Instead:** Each tool call makes fresh API requests. The only persistent state is the instance configuration.
+- **Because:** Each tool call is independent. Caching would introduce consistency issues with multi-client scenarios.
+- **Instead:** Each tool call makes fresh API requests. The only persistent state is the instance configuration and the per-session tool registrations managed by mcp-go.

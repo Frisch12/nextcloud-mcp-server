@@ -23,6 +23,14 @@ Written in Go for minimal resource usage (~8 MB Docker image on scratch).
 
 ## Quick Start
 
+### 0. Quick Setup (optional)
+
+```bash
+./setup.sh
+```
+
+This script creates the config directory and walks you through adding your first Nextcloud instance.
+
 ### 1. Build
 
 ```bash
@@ -81,20 +89,29 @@ docker run -p 8080:8080 -v ~/.config/nextcloud-mcp:/root/.config/nextcloud-mcp n
 
 ## MCP Tools
 
-The server exposes approximately 60 tools across 9 domains.
+The server exposes 76 tools across 9 domains.
 Every tool accepts an optional `instance` parameter to target a specific Nextcloud instance (defaults to the configured default).
 
 | Domain | Tools | Nextcloud API |
 |--------|-------|---------------|
 | Config | 4 | Local config file |
 | Notes | 8 | Notes REST API |
-| Deck | 22 | Deck REST API |
+| Deck | 25 | Deck REST API |
 | Talk | 8 | OCS Spreed API v4 |
-| Calendar | 11 | CalDAV |
+| Calendar | 10 | CalDAV |
 | Tasks | 4 | CalDAV (VTODO) |
-| Files | 11 | WebDAV |
+| Files | 8 | WebDAV |
 | Contacts | 6 | CardDAV |
 | Search | 3 | OCS Unified Search |
+
+### Lazy Tool Loading
+
+Only 11 tools are visible when the server starts: the 4 config tools plus 7 domain loader stubs (one per domain).
+To access the tools for a domain, call the corresponding loader stub (e.g., `nc_notes`, `nc_deck`, `nc_files`).
+The loader registers the full set of domain tools into the current session and removes itself.
+
+This design requires a **stateful MCP connection** (`WithStateful(true)` on the server side).
+Configure your MCP client to use a persistent session so tool registrations survive across calls.
 
 See [docs/features.md](docs/features.md) for a complete tool reference with parameters, internals, and app requirements.
 
