@@ -43,13 +43,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set image tag
-        id: tag
-        run: echo "tag=$(date -u +'%Y-%m-%d_%H%M')" >> "$GITHUB_OUTPUT"
+      - name: Set image metadata
+        id: meta
+        run: |
+          repo="${GITHUB_REPOSITORY,,}"
+          echo "repo=${repo}" >> "$GITHUB_OUTPUT"
+          echo "tag=$(date -u +'%Y-%m-%d_%H%M')" >> "$GITHUB_OUTPUT"
 
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          tags: ghcr.io/${{ github.repository }}/nextcloud-mcp-server:${{ steps.tag.outputs.tag }}
+          tags: ghcr.io/${{ steps.meta.outputs.repo }}/nextcloud-mcp-server:${{ steps.meta.outputs.tag }}
