@@ -1,0 +1,4 @@
+nextcloud-mcp
+*.exe
+.env
+config.json

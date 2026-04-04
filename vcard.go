@@ -1,0 +1,175 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+// ── vCard 4.0 Builder ──
+
+func buildVCard(uid string, fields map[string]any) string {
+	var sb strings.Builder
+	sb.WriteString("BEGIN:VCARD\r\n")
+	sb.WriteString("VERSION:4.0\r\n")
+	sb.WriteString(fmt.Sprintf("UID:%s\r\n", uid))
+
+	if fn, ok := fields["fn"].(string); ok && fn != "" {
+		sb.WriteString(fmt.Sprintf("FN:%s\r\n", fn))
+	}
+	if n, ok := fields["n"].(string); ok && n != "" {
+		sb.WriteString(fmt.Sprintf("N:%s\r\n", n))
+	}
+
+	writeVCardField(&sb, fields, "email", "EMAIL")
+	writeVCardField(&sb, fields, "tel", "TEL")
+	writeVCardField(&sb, fields, "adr", "ADR")
+	writeVCardField(&sb, fields, "org", "ORG")
+	writeVCardField(&sb, fields, "title", "TITLE")
+	writeVCardField(&sb, fields, "note", "NOTE")
+	writeVCardField(&sb, fields, "bday", "BDAY")
+	writeVCardField(&sb, fields, "url", "URL")
+	writeVCardField(&sb, fields, "nickname", "NICKNAME")
+
+	sb.WriteString("END:VCARD\r\n")
+	return sb.String()
+}
+
+func writeVCardField(sb *strings.Builder, fields map[string]any, jsonKey, vcardKey string) {
+	val, ok := fields[jsonKey]
+	if !ok {
+		return
+	}
+	switch v := val.(type) {
+	case string:
+		if v != "" {
+			sb.WriteString(fmt.Sprintf("%s:%s\r\n", vcardKey, v))
+		}
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok && s != "" {
+				sb.WriteString(fmt.Sprintf("%s:%s\r\n", vcardKey, s))
+			}
+		}
+	}
+}
+
+// ── vCard Parser ──
+
+func parseVCards(data string) []map[string]any {
+	var cards []map[string]any
+	data = strings.ReplaceAll(data, "\r\n", "\n")
+
+	// Unfold continuation lines
+	lines := strings.Split(data, "\n")
+	var unfolded []string
+	for _, line := range lines {
+		if len(line) > 0 && (line[0] == ' ' || line[0] == '\t') && len(unfolded) > 0 {
+			unfolded[len(unfolded)-1] += line[1:]
+		} else {
+			unfolded = append(unfolded, line)
+		}
+	}
+
+	var current map[string]any
+	inCard := false
+
+	for _, line := range unfolded {
+		if strings.HasPrefix(line, "BEGIN:VCARD") {
+			current = make(map[string]any)
+			inCard = true
+			continue
+		}
+		if strings.HasPrefix(line, "END:VCARD") && inCard {
+			cards = append(cards, current)
+			inCard = false
+			continue
+		}
+		if inCard && current != nil {
+			key, value := parseVCardLine(line)
+			if key == "" {
+				continue
+			}
+
+			lk := strings.ToLower(key)
+			// Multi-value fields: collect as array
+			if lk == "email" || lk == "tel" || lk == "adr" || lk == "url" {
+				existing, ok := current[lk].([]string)
+				if !ok {
+					existing = []string{}
+				}
+				current[lk] = append(existing, value)
+			} else {
+				current[lk] = value
+			}
+		}
+	}
+	return cards
+}
+
+func parseVCard(data string) map[string]any {
+	cards := parseVCards(data)
+	if len(cards) > 0 {
+		return cards[0]
+	}
+	return nil
+}
+
+func parseVCardLine(line string) (string, string) {
+	idx := strings.Index(line, ":")
+	if idx < 0 {
+		return "", ""
+	}
+	keyPart := line[:idx]
+	value := line[idx+1:]
+
+	// Strip parameters (e.g., EMAIL;TYPE=HOME -> EMAIL)
+	if semi := strings.Index(keyPart, ";"); semi >= 0 {
+		keyPart = keyPart[:semi]
+	}
+
+	return strings.TrimSpace(keyPart), strings.TrimSpace(value)
+}
+
+// updateVCard replaces/adds fields in an existing vCard string.
+func updateVCard(vcardData string, updates map[string]any) string {
+	lines := strings.Split(strings.ReplaceAll(vcardData, "\r\n", "\n"), "\n")
+	var result []string
+	updatedKeys := make(map[string]bool)
+
+	for _, line := range lines {
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "END:VCARD") {
+			// Add new fields
+			for k, v := range updates {
+				if updatedKeys[strings.ToUpper(k)] {
+					continue
+				}
+				vcardKey := strings.ToUpper(k)
+				if s, ok := v.(string); ok && s != "" {
+					result = append(result, fmt.Sprintf("%s:%s", vcardKey, s))
+				}
+			}
+			result = append(result, line)
+			continue
+		}
+
+		key, _ := parseVCardLine(line)
+		if key == "" {
+			result = append(result, line)
+			continue
+		}
+
+		lk := strings.ToLower(key)
+		if newVal, ok := updates[lk]; ok {
+			if s, ok := newVal.(string); ok && s != "" {
+				result = append(result, fmt.Sprintf("%s:%s", key, s))
+			}
+			updatedKeys[strings.ToUpper(key)] = true
+			continue
+		}
+		result = append(result, line)
+	}
+	return strings.Join(result, "\r\n") + "\r\n"
+}
