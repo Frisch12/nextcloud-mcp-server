@@ -11,6 +11,7 @@ set -euo pipefail
 PORT="${NEXTCLOUD_MCP_PORT:-8080}"
 CONTAINER_NAME="nextcloud-mcp"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DATA_DIR="${HOME}/.config/nextcloud-mcp"
 
 echo "Nextcloud MCP Server — Setup"
 echo "════════════════════════════"
@@ -44,11 +45,14 @@ if docker ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
 fi
 
 # Start container
+mkdir -p "${DATA_DIR}"
 echo "Starting container on port ${PORT}..."
+echo "  Config persisted at: ${DATA_DIR}/config.json"
 docker run -d \
   --name "${CONTAINER_NAME}" \
   --restart unless-stopped \
   -p "127.0.0.1:${PORT}:8080" \
+  -v "${DATA_DIR}:/data" \
   "${IMAGE}" >/dev/null
 
 # Health check

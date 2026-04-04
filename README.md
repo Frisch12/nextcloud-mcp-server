@@ -68,8 +68,10 @@ Config location: `~/.config/nextcloud-mcp/config.json` (override with `NEXTCLOUD
 
 ```bash
 docker build -t nextcloud-mcp .
-docker run -p 8080:8080 -v ~/.config/nextcloud-mcp:/root/.config/nextcloud-mcp nextcloud-mcp
+docker run -p 8080:8080 -v ~/.config/nextcloud-mcp:/data nextcloud-mcp
 ```
+
+The container stores config at `/data/config.json`. Mount a host directory to persist it across upgrades.
 
 ## Configuration
 

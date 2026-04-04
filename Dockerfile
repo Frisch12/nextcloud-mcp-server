@@ -9,5 +9,6 @@ RUN go mod tidy && CGO_ENABLED=0 go build -ldflags="-s -w" -o /nextcloud-mcp .
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /nextcloud-mcp /nextcloud-mcp
+ENV NEXTCLOUD_MCP_CONFIG=/data/config.json
 EXPOSE 8080
 ENTRYPOINT ["/nextcloud-mcp"]
