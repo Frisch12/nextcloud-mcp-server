@@ -1,6 +1,6 @@
 ## Project Overview
 
-Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck, Talk, Calendar, Tasks, Files, Contacts, Search) as MCP tools via HTTP (Streamable HTTP on `/mcp`). Tech stack: Go 1.24, mcp-go v0.46.0, Docker (multi-stage, scratch base).
+Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck, Talk, Calendar, Tasks, Files, Contacts, Search) as MCP tools via HTTP (Streamable HTTP on `/mcp`). Tech stack: Go 1.26, mcp-go v0.55.1, Docker (multi-stage, scratch base).
 
 ## Rules & Constraints
 
@@ -12,7 +12,7 @@ Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck
 - Lazy tool loading: only loader stubs registered at startup; domain tools loaded per-session on demand via `AddSessionTools` + `tools/list_changed`.
 - Stateful MCP server (`WithStateful(true)`) required for per-session tool scoping.
 - Build: `go build -ldflags="-s -w" -o nextcloud-mcp .`
-- Docker: multi-stage build with `golang:1.24-alpine` builder and `scratch` runtime.
+- Docker: multi-stage build with `golang:1.26-alpine` builder and `scratch` runtime.
 - The compiled binary `nextcloud-mcp` is gitignored — never commit it.
 - Config file (`config.json`) and `.env` are gitignored — never commit secrets.
 
