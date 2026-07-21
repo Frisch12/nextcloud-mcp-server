@@ -141,7 +141,9 @@ func (s *service) createStack(ctx context.Context, req mcp.CallToolRequest) (*mc
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	body := map[string]any{"title": req.GetString("title", "")}
+	// The Deck API has no default for order on stack creation and rejects the
+	// request with an empty 400 when it is missing.
+	body := map[string]any{"title": req.GetString("title", ""), "order": 999}
 	if o := req.GetString("order", ""); o != "" {
 		body["order"] = o
 	}
@@ -275,7 +277,40 @@ func (s *service) updateCard(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	body := map[string]any{}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
+
+	// The Deck API requires title, type, and owner on every card PUT and
+	// answers an empty 400 otherwise, so fetch the current card and merge the
+	// requested changes into it.
+	data, status, err := nc.DoJSON("GET", path, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d fetching card: %s", status, string(data))), nil
+	}
+	var current map[string]any
+	if err := json.Unmarshal(data, &current); err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("parse card: %v", err)), nil
+	}
+
+	owner := current["owner"]
+	if m, ok := owner.(map[string]any); ok {
+		owner = m["uid"]
+	}
+	cardType, _ := current["type"].(string)
+	if cardType == "" {
+		cardType = "plain"
+	}
+
+	body := map[string]any{
+		"title":       current["title"],
+		"type":        cardType,
+		"owner":       owner,
+		"description": current["description"],
+		"order":       current["order"],
+		"duedate":     current["duedate"],
+	}
 	if v := req.GetString("title", ""); v != "" {
 		body["title"] = v
 	}
@@ -288,8 +323,7 @@ func (s *service) updateCard(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	if v := req.GetString("order", ""); v != "" {
 		body["order"] = v
 	}
-	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
-	data, status, err := nc.DoJSON("PUT", path, body)
+	data, status, err = nc.DoJSON("PUT", path, body)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
@@ -682,7 +716,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		},
 		{
 			Tool: mcp.NewTool("nc_deck_update_card",
-				mcp.WithDescription("Update a card's properties"),
+				mcp.WithDescription("Update a card's properties (partial update: fetches the current card and merges the given fields)"),
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
