@@ -264,7 +264,7 @@ func (s *service) search(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 // Tools returns all file management tools.
 func Tools(reg *nextcloud.Registry) []server.ServerTool {
 	s := &service{reg: reg}
-	ip := mcp.WithString("instance", mcp.Description("Instance name"))
+	ip := mcp.WithString("instance", mcp.Description("Nextcloud instance name (optional, defaults to the default instance)"))
 
 	return []server.ServerTool{
 		// ── nc_files_list ──
@@ -274,7 +274,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(true),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("path", mcp.Description("Directory path (empty for root)")),
+				mcp.WithString("path", mcp.Description("Directory path relative to the user's files root (empty for root)")),
 				ip,
 			),
 			Handler: s.list,
@@ -287,7 +287,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(true),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("path", mcp.Description("File path"), mcp.Required()),
+				mcp.WithString("path", mcp.Description("File path relative to the user's files root (e.g. 'Documents/report.md')"), mcp.Required()),
 				ip,
 			),
 			Handler: s.read,
@@ -300,7 +300,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("path", mcp.Description("File path"), mcp.Required()),
+				mcp.WithString("path", mcp.Description("File path relative to the user's files root (e.g. 'Documents/report.md')"), mcp.Required()),
 				mcp.WithString("content", mcp.Description("File content (text, or base64 with content_type ending in ';base64')"), mcp.Required()),
 				mcp.WithString("content_type", mcp.Description("MIME type (e.g., 'text/plain'). Add ';base64' suffix for binary")),
 				ip,

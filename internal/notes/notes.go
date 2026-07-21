@@ -282,7 +282,7 @@ func (s *service) getAttachment(ctx context.Context, req mcp.CallToolRequest) (*
 
 func Tools(reg *nextcloud.Registry) []server.ServerTool {
 	s := &service{reg: reg}
-	ip := mcp.WithString("instance", mcp.Description("Instance name"))
+	ip := mcp.WithString("instance", mcp.Description("Nextcloud instance name (optional, defaults to the default instance)"))
 
 	return []server.ServerTool{
 		{
@@ -301,7 +301,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(true),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("note_id", mcp.Description("Note ID"), mcp.Required()),
+				mcp.WithString("note_id", mcp.Description("Note ID (from nc_notes_list or nc_notes_search)"), mcp.Required()),
 				ip,
 			),
 			Handler: s.get,
@@ -314,7 +314,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("title", mcp.Description("Note title"), mcp.Required()),
 				mcp.WithString("content", mcp.Description("Note content (markdown)"), mcp.Required()),
-				mcp.WithString("category", mcp.Description("Note category")),
+				mcp.WithString("category", mcp.Description("Category (folder-like grouping, e.g. 'Work')")),
 				ip,
 			),
 			Handler: s.create,
@@ -325,7 +325,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("note_id", mcp.Description("Note ID"), mcp.Required()),
+				mcp.WithString("note_id", mcp.Description("Note ID (from nc_notes_list or nc_notes_search)"), mcp.Required()),
 				mcp.WithString("etag", mcp.Description("Current ETag for conflict detection"), mcp.Required()),
 				mcp.WithString("title", mcp.Description("New title")),
 				mcp.WithString("content", mcp.Description("New content")),
@@ -336,11 +336,11 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		},
 		{
 			Tool: mcp.NewTool("nc_notes_append",
-				mcp.WithDescription("Append content to an existing note"),
+				mcp.WithDescription("Append content to the end of an existing note (no etag required)"),
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("note_id", mcp.Description("Note ID"), mcp.Required()),
+				mcp.WithString("note_id", mcp.Description("Note ID (from nc_notes_list or nc_notes_search)"), mcp.Required()),
 				mcp.WithString("content", mcp.Description("Content to append"), mcp.Required()),
 				ip,
 			),
@@ -352,7 +352,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(true),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("note_id", mcp.Description("Note ID"), mcp.Required()),
+				mcp.WithString("note_id", mcp.Description("Note ID (from nc_notes_list or nc_notes_search)"), mcp.Required()),
 				ip,
 			),
 			Handler: s.remove,
@@ -374,7 +374,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(true),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("note_id", mcp.Description("Note ID"), mcp.Required()),
+				mcp.WithString("note_id", mcp.Description("Note ID (from nc_notes_list or nc_notes_search)"), mcp.Required()),
 				mcp.WithString("filename", mcp.Description("Attachment filename"), mcp.Required()),
 				ip,
 			),

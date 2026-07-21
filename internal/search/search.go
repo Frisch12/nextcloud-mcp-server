@@ -99,7 +99,7 @@ func (s *service) searchAll(ctx context.Context, req mcp.CallToolRequest) (*mcp.
 
 func Tools(reg *nextcloud.Registry) []server.ServerTool {
 	s := &service{reg: reg}
-	ip := mcp.WithString("instance", mcp.Description("Instance name"))
+	ip := mcp.WithString("instance", mcp.Description("Nextcloud instance name (optional, defaults to the default instance)"))
 
 	return []server.ServerTool{
 		{

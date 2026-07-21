@@ -116,13 +116,23 @@ MCP Client calls loader stub (e.g., nc_notes)
 main.go registerLoader handler
   |
   | 1. Resolve session from context (ClientSessionFromContext)
-  | 2. Call domain Tools(reg) to build []server.ServerTool
-  | 3. srv.AddSessionTools(sessionID, tools...)
-  | 4. srv.DeleteSessionTools(sessionID, loaderName)
-  | 5. Notify client via tools/list_changed
+  | 2. srv.AddSessionTools(sessionID, toolset...)   (toolset built once at startup)
+  | 3. srv.DeleteSessionTools(sessionID, loaderName)
+  | 4. Notify client via tools/list_changed
   v
 Domain tools now visible only in this session
 ```
+
+The loader stubs are self-describing: `registerLoader` builds each domain's
+toolset once at startup and derives from it both the stub's description (which
+enumerates the tool names it unlocks) and the call result (a `name: description`
+list of the loaded tools). This keeps the LLM client from guessing tool names —
+it sees the full inventory before and immediately after loading.
+
+Additionally the server sends usage documentation to every client via the MCP
+`instructions` field in the initialize response (`server.WithInstructions` in
+`main.go`): the lazy-loading contract, instance selection, and cross-domain
+conventions (etag workflow, date formats, URL slugs, ID discovery chains).
 
 ### Config Modification Flow
 
@@ -148,8 +158,8 @@ Config persisted, client ready for use
 
 | Layer | Technology | Purpose |
 |---|---|---|
-| Language | Go 1.24 | Static binary, minimal memory |
-| MCP SDK | mcp-go v0.46.0 | MCP server framework (Streamable HTTP) |
+| Language | Go 1.26 | Static binary, minimal memory |
+| MCP SDK | mcp-go v0.55.1 | MCP server framework (Streamable HTTP) |
 | HTTP | net/http (stdlib) | HTTP server and client |
 | XML | encoding/xml (stdlib) | WebDAV/CalDAV/CardDAV parsing |
 | JSON | encoding/json (stdlib) | REST API communication |

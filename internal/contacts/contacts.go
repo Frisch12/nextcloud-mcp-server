@@ -218,7 +218,7 @@ func (s *service) createAddressbook(ctx context.Context, req mcp.CallToolRequest
 // Tools returns all contacts tools.
 func Tools(reg *nextcloud.Registry) []server.ServerTool {
 	s := &service{reg: reg}
-	ip := mcp.WithString("instance", mcp.Description("Instance name"))
+	ip := mcp.WithString("instance", mcp.Description("Nextcloud instance name (optional, defaults to the default instance)"))
 
 	return []server.ServerTool{
 		// ── nc_contacts_list_addressbooks ──
@@ -253,8 +253,8 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("addressbook", mcp.Description("Address book name"), mcp.Required()),
-				mcp.WithString("uid", mcp.Description("Unique ID for the contact"), mcp.Required()),
+				mcp.WithString("addressbook", mcp.Description("Address book name (URI slug from nc_contacts_list_addressbooks, e.g. 'contacts')"), mcp.Required()),
+				mcp.WithString("uid", mcp.Description("Unique ID for the new contact (any unique string, e.g. a UUID)"), mcp.Required()),
 				mcp.WithString("full_name", mcp.Description("Full name (FN)"), mcp.Required()),
 				mcp.WithString("email", mcp.Description("Email address")),
 				mcp.WithString("phone", mcp.Description("Phone number")),
@@ -273,8 +273,8 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("addressbook", mcp.Description("Address book name"), mcp.Required()),
-				mcp.WithString("uid", mcp.Description("Contact UID"), mcp.Required()),
+				mcp.WithString("addressbook", mcp.Description("Address book name (URI slug from nc_contacts_list_addressbooks, e.g. 'contacts')"), mcp.Required()),
+				mcp.WithString("uid", mcp.Description("Contact UID (from nc_contacts_list)"), mcp.Required()),
 				mcp.WithString("full_name", mcp.Description("New full name")),
 				mcp.WithString("email", mcp.Description("New email")),
 				mcp.WithString("phone", mcp.Description("New phone")),
@@ -293,8 +293,8 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(true),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("addressbook", mcp.Description("Address book name"), mcp.Required()),
-				mcp.WithString("uid", mcp.Description("Contact UID"), mcp.Required()),
+				mcp.WithString("addressbook", mcp.Description("Address book name (URI slug from nc_contacts_list_addressbooks, e.g. 'contacts')"), mcp.Required()),
+				mcp.WithString("uid", mcp.Description("Contact UID (from nc_contacts_list)"), mcp.Required()),
 				ip,
 			),
 			Handler: s.deleteContact,

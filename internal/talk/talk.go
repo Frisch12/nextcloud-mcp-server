@@ -169,7 +169,7 @@ func (s *service) addParticipant(ctx context.Context, req mcp.CallToolRequest) (
 
 func Tools(reg *nextcloud.Registry) []server.ServerTool {
 	s := &service{reg: reg}
-	ip := mcp.WithString("instance", mcp.Description("Instance name"))
+	ip := mcp.WithString("instance", mcp.Description("Nextcloud instance name (optional, defaults to the default instance)"))
 
 	return []server.ServerTool{
 		{
@@ -188,7 +188,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(true),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("token", mcp.Description("Conversation token"), mcp.Required()),
+				mcp.WithString("token", mcp.Description("Conversation token (from nc_talk_list_conversations)"), mcp.Required()),
 				ip,
 			),
 			Handler: s.getConversation,
@@ -212,7 +212,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(true),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("token", mcp.Description("Conversation token"), mcp.Required()),
+				mcp.WithString("token", mcp.Description("Conversation token (from nc_talk_list_conversations)"), mcp.Required()),
 				ip,
 			),
 			Handler: s.leaveConversation,
@@ -223,7 +223,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("token", mcp.Description("Conversation token"), mcp.Required()),
+				mcp.WithString("token", mcp.Description("Conversation token (from nc_talk_list_conversations)"), mcp.Required()),
 				mcp.WithString("message", mcp.Description("Message text"), mcp.Required()),
 				mcp.WithString("reply_to", mcp.Description("Message ID to reply to")),
 				ip,
@@ -236,7 +236,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(true),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("token", mcp.Description("Conversation token"), mcp.Required()),
+				mcp.WithString("token", mcp.Description("Conversation token (from nc_talk_list_conversations)"), mcp.Required()),
 				mcp.WithString("limit", mcp.Description("Max messages to return (default 50)")),
 				mcp.WithString("look_into_future", mcp.Description("0=history, 1=new messages (default 0)")),
 				ip,
@@ -249,8 +249,8 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(true),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("token", mcp.Description("Conversation token"), mcp.Required()),
-				mcp.WithString("message_id", mcp.Description("Message ID"), mcp.Required()),
+				mcp.WithString("token", mcp.Description("Conversation token (from nc_talk_list_conversations)"), mcp.Required()),
+				mcp.WithString("message_id", mcp.Description("Message ID (from nc_talk_read_messages)"), mcp.Required()),
 				ip,
 			),
 			Handler: s.deleteMessage,
@@ -261,7 +261,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("token", mcp.Description("Conversation token"), mcp.Required()),
+				mcp.WithString("token", mcp.Description("Conversation token (from nc_talk_list_conversations)"), mcp.Required()),
 				mcp.WithString("new_participant", mcp.Description("User ID to add"), mcp.Required()),
 				ip,
 			),

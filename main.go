@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -21,6 +22,20 @@ import (
 	"nextcloud-mcp-go/internal/search"
 	"nextcloud-mcp-go/internal/talk"
 )
+
+const serverInstructions = `Nextcloud MCP server: exposes Nextcloud apps (Notes, Deck, Talk, Calendar+Tasks, Files, Contacts, unified Search) as MCP tools.
+
+TOOL LOADING: To keep the initial tool list small, each app's tools are hidden behind a loader tool (nc_notes, nc_deck, nc_talk, nc_calendar, nc_files, nc_contacts, nc_search). Call the loader once per session; its result lists the tools it unlocked, and they become callable immediately (announced via tools/list_changed). Do not guess tool names — read them from the loader description or result.
+
+INSTANCES: Multiple Nextcloud instances can be configured (see nc_config_list_instances). Every domain tool accepts an optional 'instance' parameter; when omitted, the default instance is used — normally you never need to set it.
+
+CONVENTIONS:
+- Notes: nc_notes_update requires the current etag — call nc_notes_get first. nc_notes_append needs no etag.
+- Calendar/Tasks: 'calendar_name' is the URL slug from nc_calendar_list, not the display name. Task lists are calendars that support VTODO. Dates: 'YYYY-MM-DD' or ISO datetime like '2025-01-15T14:00:00' (server-local time).
+- Deck: hierarchy is board > stack > card. Discover IDs via nc_deck_list_boards, then nc_deck_list_stacks, then nc_deck_list_cards.
+- Talk: 'token' identifies a conversation; get it from nc_talk_list_conversations.
+- Files: paths are relative to the user's files root, e.g. 'Documents/report.md'.
+- Contacts: 'addressbook' is the URI slug from nc_contacts_list_addressbooks (usually 'contacts').`
 
 func main() {
 	port := 8080
@@ -46,16 +61,17 @@ func main() {
 
 	srv := server.NewMCPServer("nextcloud", "1.0.0",
 		server.WithToolCapabilities(true),
+		server.WithInstructions(serverInstructions),
 	)
 
 	registerConfigTools(srv, reg)
-	registerLoader(srv, reg, "nc_notes", "Notes: CRUD, search, append. Call to load tools.", notes.Tools)
-	registerLoader(srv, reg, "nc_deck", "Deck: boards, stacks, cards, labels. Call to load tools.", deck.Tools)
-	registerLoader(srv, reg, "nc_talk", "Talk: conversations, messages. Call to load tools.", talk.Tools)
-	registerLoader(srv, reg, "nc_search", "Unified search across providers. Call to load tools.", search.Tools)
-	registerLoader(srv, reg, "nc_calendar", "Calendar: events, availability, bulk ops. Call to load tools.", calendar.Tools)
-	registerLoader(srv, reg, "nc_files", "Files: WebDAV read/write/search/move/copy. Call to load tools.", files.Tools)
-	registerLoader(srv, reg, "nc_contacts", "Contacts: address books, vCard CRUD. Call to load tools.", contacts.Tools)
+	registerLoader(srv, reg, "nc_notes", "Nextcloud Notes: create, read, update, append, delete, and search markdown notes.", notes.Tools)
+	registerLoader(srv, reg, "nc_deck", "Nextcloud Deck (kanban): boards, stacks, cards, labels, user assignments.", deck.Tools)
+	registerLoader(srv, reg, "nc_talk", "Nextcloud Talk (chat): list/create conversations, send/read/delete messages, manage participants.", talk.Tools)
+	registerLoader(srv, reg, "nc_search", "Nextcloud unified search: query one or all search providers (files, notes, deck, calendar, contacts, ...).", search.Tools)
+	registerLoader(srv, reg, "nc_calendar", "Nextcloud Calendar & Tasks (CalDAV): calendars, events, tasks (VTODO), availability lookup, bulk event ops.", calendar.Tools)
+	registerLoader(srv, reg, "nc_files", "Nextcloud Files (WebDAV): list, read, write, mkdir, delete, move, copy, and search files.", files.Tools)
+	registerLoader(srv, reg, "nc_contacts", "Nextcloud Contacts (CardDAV): address books and contact CRUD.", contacts.Tools)
 
 	mcpHTTP := server.NewStreamableHTTPServer(srv,
 		server.WithEndpointPath("/mcp"),
@@ -75,7 +91,20 @@ func main() {
 	log.Fatal(http.ListenAndServe(addr, mux))
 }
 
-func registerLoader(srv *server.MCPServer, reg *nextcloud.Registry, name, desc string, tools func(*nextcloud.Registry) []server.ServerTool) {
+func registerLoader(srv *server.MCPServer, reg *nextcloud.Registry, name, summary string, tools func(*nextcloud.Registry) []server.ServerTool) {
+	// Tool definitions are static; build them once so the loader can enumerate
+	// what it unlocks in its description and result.
+	toolset := tools(reg)
+	names := make([]string, len(toolset))
+	lines := make([]string, len(toolset))
+	for i, t := range toolset {
+		names[i] = t.Tool.Name
+		lines[i] = fmt.Sprintf("- %s: %s", t.Tool.Name, t.Tool.Description)
+	}
+	desc := fmt.Sprintf("%s Call this once per session to load the toolset: %s. The loaded tools appear via tools/list_changed.",
+		summary, strings.Join(names, ", "))
+	resultText := fmt.Sprintf("%d %s tools loaded:\n%s", len(toolset), name, strings.Join(lines, "\n"))
+
 	srv.AddTool(
 		mcp.NewTool(name,
 			mcp.WithDescription(desc),
@@ -89,11 +118,11 @@ func registerLoader(srv *server.MCPServer, reg *nextcloud.Registry, name, desc s
 				return mcp.NewToolResultError("no active session — use a stateful MCP connection"), nil
 			}
 			sessionID := session.SessionID()
-			if err := srv.AddSessionTools(sessionID, tools(reg)...); err != nil {
+			if err := srv.AddSessionTools(sessionID, toolset...); err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("Failed to load tools: %v", err)), nil
 			}
 			srv.DeleteSessionTools(sessionID, name)
-			return mcp.NewToolResultText(fmt.Sprintf("%s tools loaded.", name)), nil
+			return mcp.NewToolResultText(resultText), nil
 		},
 	)
 }
