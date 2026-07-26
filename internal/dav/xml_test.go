@@ -64,8 +64,11 @@ func TestBuildCalendarQueryBody_WithTimeRange(t *testing.T) {
 	if !strings.Contains(result, `<d:getetag/>`) {
 		t.Error("expected getetag in prop selection")
 	}
-	if !strings.Contains(result, `<cal:calendar-data/>`) {
+	if !strings.Contains(result, `<cal:calendar-data>`) {
 		t.Error("expected calendar-data in prop selection")
+	}
+	if !strings.Contains(result, `<cal:expand start="20250101T000000Z" end="20250201T000000Z"/>`) {
+		t.Error("expected server-side recurrence expansion over the queried window")
 	}
 }
 

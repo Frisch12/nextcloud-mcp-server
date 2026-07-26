@@ -20,23 +20,33 @@ func BuildPropfindBody(props ...string) string {
 </d:propfind>`, propXML)
 }
 
+// BuildCalendarQueryBody builds a calendar-query REPORT. When a time range is
+// given, the server is asked to expand recurrence rules (RFC 4791 §9.6.5) so
+// each occurrence arrives as its own component with a concrete DTSTART inside
+// the window. Without expand, a weekly series matches the filter but is
+// returned as its master component — with a DTSTART that may lie far in the
+// past.
 func BuildCalendarQueryBody(compType string, timeRange *TimeRange) string {
-	var timeFilter string
+	var timeFilter, calendarData string
 	if timeRange != nil {
 		timeFilter = fmt.Sprintf(`<cal:time-range start="%s" end="%s"/>`, timeRange.Start, timeRange.End)
+		calendarData = fmt.Sprintf(`<cal:calendar-data><cal:expand start="%s" end="%s"/></cal:calendar-data>`,
+			timeRange.Start, timeRange.End)
+	} else {
+		calendarData = `<cal:calendar-data/>`
 	}
 	return fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?>
 <cal:calendar-query xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">
   <d:prop>
     <d:getetag/>
-    <cal:calendar-data/>
+    %s
   </d:prop>
   <cal:filter>
     <cal:comp-filter name="VCALENDAR">
       <cal:comp-filter name="%s">%s</cal:comp-filter>
     </cal:comp-filter>
   </cal:filter>
-</cal:calendar-query>`, compType, timeFilter)
+</cal:calendar-query>`, calendarData, compType, timeFilter)
 }
 
 func BuildMkcalendarBody(displayName, description, color string) string {
@@ -83,6 +93,7 @@ func BuildSearchBody(scope string, conditions string, limit int) string {
       </d:scope>
     </d:from>
     <d:where>%s</d:where>
+    <d:orderby/>
     %s
   </d:basicsearch>
 </d:searchrequest>`, scope, conditions, limitXML)
