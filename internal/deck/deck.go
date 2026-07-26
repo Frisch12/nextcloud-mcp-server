@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -16,6 +18,13 @@ const deckAPI = "/apps/deck/api/v1.0"
 
 type service struct {
 	reg *nextcloud.Registry
+}
+
+// atoiArg converts a numeric tool argument. Deck's API rejects or silently
+// ignores numbers sent as JSON strings, so every numeric field goes through
+// this before it is put into a request body.
+func atoiArg(v string) (int, error) {
+	return strconv.Atoi(strings.TrimSpace(v))
 }
 
 // ── Boards ──
@@ -34,9 +43,14 @@ func (s *service) listBoards(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	}
 	var boards []map[string]any
 	json.Unmarshal(data, &boards)
-	compact := make([]map[string]any, len(boards))
-	for i, b := range boards {
-		compact[i] = map[string]any{"id": b["id"], "title": b["title"], "color": b["color"], "archived": b["archived"]}
+	compact := []map[string]any{}
+	for _, b := range boards {
+		// Deleting a board only moves it to the trash (deletedAt is set). It
+		// stays in the API listing but every access answers 403, so hide it.
+		if deletedAt, ok := b["deletedAt"].(float64); ok && deletedAt > 0 {
+			continue
+		}
+		compact = append(compact, map[string]any{"id": b["id"], "title": b["title"], "color": b["color"], "archived": b["archived"]})
 	}
 	out, _ := json.MarshalIndent(compact, "", "  ")
 	return mcp.NewToolResultText(string(out)), nil
@@ -93,7 +107,7 @@ func (s *service) deleteBoard(ctx context.Context, req mcp.CallToolRequest) (*mc
 	if status != http.StatusOK && status != http.StatusNoContent {
 		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d deleting board", status)), nil
 	}
-	return mcp.NewToolResultText(fmt.Sprintf("Board %s deleted", boardID)), nil
+	return mcp.NewToolResultText(fmt.Sprintf("Board %s moved to trash (Deck keeps deleted boards recoverable)", boardID)), nil
 }
 
 // ── Stacks ──
@@ -113,8 +127,40 @@ func (s *service) listStacks(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	}
 	var stacks []map[string]any
 	json.Unmarshal(data, &stacks)
+	if stacks == nil {
+		stacks = []map[string]any{}
+	}
+	for _, st := range stacks {
+		cards, ok := st["cards"].([]any)
+		if !ok {
+			continue
+		}
+		for _, c := range cards {
+			if card, ok := c.(map[string]any); ok {
+				truncateDescription(card)
+			}
+		}
+	}
 	out, _ := json.MarshalIndent(stacks, "", "  ")
 	return mcp.NewToolResultText(string(out)), nil
+}
+
+// maxInlineDescription caps card descriptions in list responses. A single board
+// listing otherwise returns many pages of prose; use nc_deck_get_card for the
+// full text.
+const maxInlineDescription = 500
+
+func truncateDescription(card map[string]any) {
+	desc, ok := card["description"].(string)
+	if !ok {
+		return
+	}
+	runes := []rune(desc)
+	if len(runes) <= maxInlineDescription {
+		return
+	}
+	card["description"] = string(runes[:maxInlineDescription]) +
+		fmt.Sprintf("… [truncated, %d chars total — use nc_deck_get_card for the full text]", len(runes))
 }
 
 func (s *service) getStack(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -219,7 +265,15 @@ func (s *service) listCards(ctx context.Context, req mcp.CallToolRequest) (*mcp.
 	}
 	var stack map[string]any
 	json.Unmarshal(data, &stack)
-	cards, _ := stack["cards"]
+	cards, ok := stack["cards"].([]any)
+	if !ok {
+		cards = []any{}
+	}
+	for _, c := range cards {
+		if card, ok := c.(map[string]any); ok {
+			truncateDescription(card)
+		}
+	}
 	out, _ := json.MarshalIndent(cards, "", "  ")
 	return mcp.NewToolResultText(string(out)), nil
 }
@@ -256,7 +310,11 @@ func (s *service) createCard(ctx context.Context, req mcp.CallToolRequest) (*mcp
 		body["duedate"] = v
 	}
 	if v := req.GetString("order", ""); v != "" {
-		body["order"] = v
+		order, err := atoiArg(v)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("order must be numeric: %v", err)), nil
+		}
+		body["order"] = order
 	}
 	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""))
 	data, status, err := nc.DoJSON("POST", path, body)
@@ -321,7 +379,11 @@ func (s *service) updateCard(ctx context.Context, req mcp.CallToolRequest) (*mcp
 		body["duedate"] = v
 	}
 	if v := req.GetString("order", ""); v != "" {
-		body["order"] = v
+		order, err := atoiArg(v)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("order must be numeric: %v", err)), nil
+		}
+		body["order"] = order
 	}
 	data, status, err = nc.DoJSON("PUT", path, body)
 	if err != nil {
@@ -389,8 +451,22 @@ func (s *service) reorderCard(ctx context.Context, req mcp.CallToolRequest) (*mc
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	body := map[string]any{"stackId": req.GetString("target_stack_id", ""), "order": req.GetString("order", "")}
-	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/reorder", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
+	targetStack, err := atoiArg(req.GetString("target_stack_id", ""))
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("target_stack_id must be numeric: %v", err)), nil
+	}
+	order, err := atoiArg(req.GetString("order", "0"))
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("order must be numeric: %v", err)), nil
+	}
+	// Deck's reorder handler takes $stackId, and Nextcloud's dispatcher lets the
+	// URL segment win over the request body. Putting the *source* stack in the
+	// path therefore answers 200 while the card never leaves it. The target
+	// stack has to go into the path; the body repeats it for older versions
+	// that read it from there.
+	body := map[string]any{"stackId": targetStack, "order": order}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%d/cards/%s/reorder",
+		deckAPI, req.GetString("board_id", ""), targetStack, req.GetString("card_id", ""))
 	data, status, err := nc.DoJSON("PUT", path, body)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
@@ -398,7 +474,12 @@ func (s *service) reorderCard(ctx context.Context, req mcp.CallToolRequest) (*mc
 	if status != http.StatusOK {
 		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
 	}
-	return mcp.NewToolResultText("Card reordered"), nil
+	// The response carries the cards whose order changed — return it so the
+	// caller can see the move actually happened.
+	var result any
+	json.Unmarshal(data, &result)
+	out, _ := json.MarshalIndent(result, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
 }
 
 // ── Labels ──
