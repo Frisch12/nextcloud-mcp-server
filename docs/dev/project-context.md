@@ -101,7 +101,7 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 - **Where:** `internal/notes/notes.go`, `nc_notes_search` tool
 - **What it looks like:** The search tool fetches ALL notes and filters in memory.
 - **Why it exists:** The Nextcloud Notes REST API has no server-side search endpoint. The `nc_notes_search` tool provides a convenient interface but is not efficient for large note collections.
-- **What to do:** For performance-critical searches, use `nc_search` with provider `notes` instead, which uses Nextcloud's server-side Unified Search.
+- **What to do:** For performance-critical searches, use `nc_search_query` with provider `notes` instead, which uses Nextcloud's server-side Unified Search.
 
 ### ETag Quoting for Notes Updates
 

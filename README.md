@@ -88,6 +88,7 @@ The container stores config at `/data/config.json`. Mount a host directory to pe
 | `username` | Yes | Nextcloud username |
 | `password` | Yes | App password (not the account password) |
 | `insecure` | No | Skip TLS verification for self-signed certs |
+| `timezone` | No | IANA timezone (e.g. `Europe/Berlin`) that calendar times are interpreted in. Defaults to `$TZ`, then UTC |
 
 ## MCP Tools
 

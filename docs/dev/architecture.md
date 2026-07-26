@@ -234,4 +234,4 @@ Calendar and contact updates use a fetch-modify-put pattern: the server fetches 
 
 ### Client-Side Note Search
 
-The `nc_notes_search` tool fetches all notes and filters in-memory. The Notes API does not provide a server-side search endpoint. For large note collections, the Unified Search tool (`nc_search` with provider `notes`) is more efficient as it runs server-side.
+The `nc_notes_search` tool fetches all notes and filters in-memory. The Notes API does not provide a server-side search endpoint. For large note collections, the Unified Search tool (`nc_search_query` with provider `notes`) is more efficient as it runs server-side.

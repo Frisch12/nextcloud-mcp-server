@@ -79,7 +79,7 @@ Set the default Nextcloud instance.
 **Required app:** [Notes](https://apps.nextcloud.com/apps/notes)
 **Required permissions:** Read/write access to notes for the configured user.
 **API used:** REST `/apps/notes/api/v1/notes`
-**Recommended app:** [Full text search](https://apps.nextcloud.com/apps/fulltextsearch) -- enables server-side content search via the `nc_search` tool with provider `fulltextsearch`, which is faster than `nc_notes_search` for large collections.
+**Recommended app:** [Full text search](https://apps.nextcloud.com/apps/fulltextsearch) -- enables server-side content search via the `nc_search_query` tool with provider `fulltextsearch`, which is faster than `nc_notes_search` for large collections.
 
 ### nc_notes_list
 
@@ -164,7 +164,7 @@ Search notes by title or content (client-side filtering).
 
 **Under the hood:** Fetches ALL notes via `GET /apps/notes/api/v1/notes`, then filters in memory by checking if the query appears in the title or content. Returns `id`, `title`, and `category` for matches.
 
-> **Note:** This downloads all notes to the MCP server for filtering. For large note collections, use `nc_search` with provider `notes` instead -- it runs server-side.
+> **Note:** This downloads all notes to the MCP server for filtering. For large note collections, use `nc_search_query` with provider `notes` instead -- it runs server-side.
 
 ### nc_notes_get_attachment
 
@@ -646,9 +646,11 @@ List available search providers on the Nextcloud instance.
 
 **Under the hood:** `GET /ocs/v2.php/search/providers`. Returns `id` and `name` for each provider. Common providers: `files`, `fulltextsearch`, `notes`, `deck`, `calendar_event`, `contacts`.
 
-### nc_search
+### nc_search_query
 
 Search a specific provider.
+
+> The tool is named `nc_search_query`, not `nc_search` -- the latter is the loader stub that unlocks this toolset.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -908,7 +910,7 @@ Delete a task.
 **Required app:** None (WebDAV is a Nextcloud core feature).
 **Required permissions:** File read/write permissions for the configured user. Individual file/folder permissions (shares, group folders) are enforced by Nextcloud.
 **API used:** WebDAV at `/remote.php/webdav/`
-**Recommended app:** [Full text search - Files](https://apps.nextcloud.com/apps/files_fulltextsearch) -- enables content search (not just filename) via the `nc_search` tool.
+**Recommended app:** [Full text search - Files](https://apps.nextcloud.com/apps/files_fulltextsearch) -- enables content search (not just filename) via the `nc_search_query` tool.
 
 ### nc_files_list
 

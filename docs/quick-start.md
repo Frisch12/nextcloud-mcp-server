@@ -124,6 +124,28 @@ If your Nextcloud instance uses a self-signed TLS certificate, set `insecure: tr
 
 > **Warning:** This disables TLS certificate verification for that instance. Only use for development or internal servers.
 
+## Timezone
+
+Calendar and task tools take datetimes without a zone designator (`2026-08-15T10:00:00`).
+They are interpreted in the instance timezone and stored as `TZID`-qualified local
+times, so an event requested for 10:00 shows up at 10:00 -- and recurring series keep
+their local time across daylight saving changes.
+
+Set it per instance:
+
+```json
+{
+  "name": "home",
+  "host": "https://cloud.example.com",
+  "username": "admin",
+  "password": "app-password",
+  "timezone": "Europe/Berlin"
+}
+```
+
+Without the field the server falls back to the `TZ` environment variable and finally to
+UTC. For the Docker image, `-e TZ=Europe/Berlin` is the simplest way to set it.
+
 ## Next Steps
 
 - [Feature Overview](features.md) -- all available tools and what they do
