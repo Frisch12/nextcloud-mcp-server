@@ -38,7 +38,7 @@ func (s *service) listAddressbooks(ctx context.Context, req mcp.CallToolRequest)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	var books []map[string]string
+	books := []map[string]string{}
 	basePath := contactsBasePath(nc) + "/"
 	for _, r := range ms.Responses {
 		if r.Href == basePath {
@@ -76,20 +76,35 @@ func (s *service) listContacts(ctx context.Context, req mcp.CallToolRequest) (*m
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	var contactList []map[string]any
+	limit := 100
+	if v := req.GetString("limit", ""); v != "" {
+		fmt.Sscanf(v, "%d", &limit)
+	}
+
+	contactList := []map[string]any{}
+	total := 0
 	for _, r := range ms.Responses {
 		prop := dav.ExtractPropOK(r)
 		if prop == nil || prop.AddressData == "" {
 			continue
 		}
 		card := dav.ParseVCard(prop.AddressData)
-		if card != nil {
-			card["href"] = r.Href
-			card["etag"] = prop.Etag
-			contactList = append(contactList, card)
+		if card == nil {
+			continue
 		}
+		total++
+		if limit > 0 && len(contactList) >= limit {
+			continue
+		}
+		card["href"] = r.Href
+		card["etag"] = prop.Etag
+		contactList = append(contactList, card)
 	}
 	out, _ := json.MarshalIndent(contactList, "", "  ")
+	if total > len(contactList) {
+		return mcp.NewToolResultText(fmt.Sprintf("%s\n\n[showing %d of %d contacts — raise 'limit' to see more]",
+			string(out), len(contactList), total)), nil
+	}
 	return mcp.NewToolResultText(string(out)), nil
 }
 
@@ -236,11 +251,12 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		// ── nc_contacts_list ──
 		{
 			Tool: mcp.NewTool("nc_contacts_list",
-				mcp.WithDescription("List all contacts in an address book"),
+				mcp.WithDescription("List contacts in an address book. Embedded photos are replaced by a size marker"),
 				mcp.WithReadOnlyHintAnnotation(true),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("addressbook", mcp.Description("Address book name (URI slug, e.g., 'contacts')"), mcp.Required()),
+				mcp.WithString("limit", mcp.Description("Max contacts to return (default 100, 0 = no limit)")),
 				ip,
 			),
 			Handler: s.listContacts,

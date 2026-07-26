@@ -55,6 +55,14 @@ func writeVCardField(sb *strings.Builder, fields map[string]any, jsonKey, vcardK
 
 // ── vCard Parser ──
 
+// binaryVCardFields hold base64 payloads that are replaced by a size marker.
+var binaryVCardFields = map[string]bool{
+	"photo": true,
+	"logo":  true,
+	"sound": true,
+	"key":   true,
+}
+
 func ParseVCards(data string) []map[string]any {
 	var cards []map[string]any
 	data = strings.ReplaceAll(data, "\r\n", "\n")
@@ -91,6 +99,13 @@ func ParseVCards(data string) []map[string]any {
 			}
 
 			lk := strings.ToLower(key)
+			// Embedded binaries (base64 avatars in particular) are useless to a
+			// language model and dwarf everything else — a single system address
+			// book weighed in at several megabytes of PHOTO data.
+			if binaryVCardFields[lk] {
+				current[lk] = fmt.Sprintf("<binary, %d bytes>", len(value))
+				continue
+			}
 			// Multi-value fields: collect as array
 			if lk == "email" || lk == "tel" || lk == "adr" || lk == "url" {
 				existing, ok := current[lk].([]string)

@@ -383,3 +383,29 @@ func TestUpdateVCard_OutputHasValidStructure(t *testing.T) {
 		t.Error("expected END:VCARD in result")
 	}
 }
+
+func TestParseVCard_ReplacesBinaryPhotoWithMarker(t *testing.T) {
+	// Arrange — a real system address book carries base64 avatars that dwarf
+	// every other field.
+	data := "BEGIN:VCARD\r\n" +
+		"VERSION:4.0\r\n" +
+		"UID:uid-p@test\r\n" +
+		"FN:Jane Doe\r\n" +
+		"PHOTO;ENCODING=b;TYPE=PNG:iVBORw0KGgoAAAANSUhEUg\r\n" +
+		"END:VCARD\r\n"
+
+	// Act
+	card := ParseVCard(data)
+
+	// Assert
+	if card["fn"] != "Jane Doe" {
+		t.Errorf("expected FN to survive, got %v", card["fn"])
+	}
+	photo, _ := card["photo"].(string)
+	if !strings.HasPrefix(photo, "<binary,") {
+		t.Errorf("expected photo to be replaced by a size marker, got %q", photo)
+	}
+	if strings.Contains(photo, "iVBORw0KGgo") {
+		t.Error("expected raw base64 payload to be dropped")
+	}
+}
