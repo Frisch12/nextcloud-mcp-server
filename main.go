@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -64,27 +63,37 @@ func main() {
 
 	reg := nextcloud.NewRegistry(configPath, cfg)
 
+	sets := newToolsets()
 	srv := server.NewMCPServer("nextcloud", "1.0.0",
 		server.WithToolCapabilities(true),
 		server.WithInstructions(serverInstructions),
+		server.WithToolFilter(sets.filter),
 	)
 
 	registerConfigTools(srv, reg)
-	registerLoader(srv, reg, "nc_notes", "Nextcloud Notes: create, read, update, append, delete, and search markdown notes.", notes.Tools)
-	registerLoader(srv, reg, "nc_deck", "Nextcloud Deck (kanban): boards, stacks, cards, labels, user assignments.", deck.Tools)
-	registerLoader(srv, reg, "nc_talk", "Nextcloud Talk (chat): list/create conversations, send/read/delete messages, manage participants.", talk.Tools)
-	registerLoader(srv, reg, "nc_search", "Nextcloud unified search: query one or all search providers (files, notes, deck, calendar, contacts, ...).", search.Tools)
-	registerLoader(srv, reg, "nc_calendar", "Nextcloud Calendar & Tasks (CalDAV): calendars, events, tasks (VTODO), availability lookup, bulk event ops.", calendar.Tools)
-	registerLoader(srv, reg, "nc_files", "Nextcloud Files (WebDAV): list, read, write, mkdir, delete, move, copy, and search files.", files.Tools)
-	registerLoader(srv, reg, "nc_contacts", "Nextcloud Contacts (CardDAV): address books and contact CRUD.", contacts.Tools)
+	registerLoader(srv, sets, reg, "nc_notes", "Nextcloud Notes: create, read, update, append, delete, and search markdown notes.", notes.Tools)
+	registerLoader(srv, sets, reg, "nc_deck", "Nextcloud Deck (kanban): boards, stacks, cards, labels, user assignments.", deck.Tools)
+	registerLoader(srv, sets, reg, "nc_talk", "Nextcloud Talk (chat): list/create conversations, send/read/delete messages, manage participants.", talk.Tools)
+	registerLoader(srv, sets, reg, "nc_search", "Nextcloud unified search: query one or all search providers (files, notes, deck, calendar, contacts, ...).", search.Tools)
+	registerLoader(srv, sets, reg, "nc_calendar", "Nextcloud Calendar & Tasks (CalDAV): calendars, events, tasks (VTODO), availability lookup, bulk event ops.", calendar.Tools)
+	registerLoader(srv, sets, reg, "nc_files", "Nextcloud Files (WebDAV): list, read, write, mkdir, delete, move, copy, and search files.", files.Tools)
+	registerLoader(srv, sets, reg, "nc_contacts", "Nextcloud Contacts (CardDAV): address books and contact CRUD.", contacts.Tools)
 
 	mcpHTTP := server.NewStreamableHTTPServer(srv,
 		server.WithEndpointPath("/mcp"),
 		server.WithStateful(true),
+		// Sessions live in memory, so every restart of this server invalidates
+		// the IDs its clients still hold. The strict manager answers those with
+		// HTTP 404 "Invalid session ID", and neither mcp-remote nor Claude
+		// Desktop recovers from that — the connection stays dead until the
+		// proxy process itself is restarted. Validating only the ID format lets
+		// an unknown session be adopted instead of rejected.
+		server.WithSessionIdManager(&server.StatelessGeneratingSessionIdManager{}),
+		server.WithHTTPContextFunc(httpContext),
 	)
 
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcpHTTP)
+	mux.Handle("/mcp", withRPCContext(mcpHTTP))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
@@ -96,7 +105,7 @@ func main() {
 	log.Fatal(http.ListenAndServe(addr, mux))
 }
 
-func registerLoader(srv *server.MCPServer, reg *nextcloud.Registry, name, summary string, tools func(*nextcloud.Registry) []server.ServerTool) {
+func registerLoader(srv *server.MCPServer, sets *toolsets, reg *nextcloud.Registry, name, summary string, tools func(*nextcloud.Registry) []server.ServerTool) {
 	// Tool definitions are static; build them once so the loader can enumerate
 	// what it unlocks in its description and result.
 	toolset := tools(reg)
@@ -110,6 +119,11 @@ func registerLoader(srv *server.MCPServer, reg *nextcloud.Registry, name, summar
 		summary, strings.Join(names, ", "))
 	resultText := fmt.Sprintf("%d %s tools loaded:\n%s", len(toolset), name, strings.Join(lines, "\n"))
 
+	sets.register(name, toolset)
+	for _, tool := range toolset {
+		srv.AddTool(tool.Tool, tool.Handler)
+	}
+
 	srv.AddTool(
 		mcp.NewTool(name,
 			mcp.WithDescription(desc),
@@ -118,18 +132,10 @@ func registerLoader(srv *server.MCPServer, reg *nextcloud.Registry, name, summar
 			mcp.WithOpenWorldHintAnnotation(false),
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			session := server.ClientSessionFromContext(ctx)
-			if session == nil {
-				return mcp.NewToolResultError("no active session — use a stateful MCP connection"), nil
-			}
-			sessionID := session.SessionID()
-			if err := srv.AddSessionTools(sessionID, toolset...); err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("Failed to load tools: %v", err)), nil
-			}
-			// Hide the stub again — but never when a loaded tool shares its
-			// name, or the delete would remove the tool just registered.
-			if !slices.Contains(names, name) {
-				srv.DeleteSessionTools(sessionID, name)
+			sessionID, _ := ctx.Value(ctxKeySessionID).(string)
+			if sets.reveal(sessionID, name) {
+				// Only announce when the listing actually changed.
+				srv.SendNotificationToAllClients("notifications/tools/list_changed", nil)
 			}
 			return mcp.NewToolResultText(resultText), nil
 		},

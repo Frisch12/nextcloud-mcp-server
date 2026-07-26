@@ -9,11 +9,13 @@ Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck
 - `internal/nextcloud/` — client, config, registry (infrastructure).
 - `internal/dav/` — WebDAV/CalDAV/CardDAV XML, iCal, vCard helpers.
 - `internal/{calendar,files,contacts,notes,deck,talk,search}/` — one package per domain.
-- Lazy tool loading: only loader stubs registered at startup; domain tools loaded per-session on demand via `AddSessionTools` + `tools/list_changed`.
-- Stateful MCP server (`WithStateful(true)`) required for per-session tool scoping.
+- Lazy tool loading: all domain tools are registered globally, but a `ToolFilter` hides them from `tools/list` until their loader ran in that session. Calling a hidden tool is allowed and reveals its group.
+- Tools must NOT be scoped via `AddSessionTools`: session state lives in memory and mcp-go's HTTP transport only accepts its own unexported session type, so a session cannot be restored after a restart. Clients then hang permanently (see API Gotchas).
+- `withRPCContext` records the JSON-RPC method and session ID before the transport drains the request body — the tool filter needs both, and the transport's own context hook runs too late.
 - Build: `go build -ldflags="-s -w" -o nextcloud-mcp .`
 - Docker: multi-stage build with `golang:1.26-alpine` builder and `scratch` runtime.
 - The compiled binary `nextcloud-mcp` is gitignored — never commit it.
+- Root package spans several files; the Dockerfile copies `*.go`, not just `main.go`.
 - Config file (`config.json`) and `.env` are gitignored — never commit secrets.
 
 ## Documentation
@@ -49,9 +51,15 @@ Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck
 - **CalDAV `calendar-query` does not expand recurrences by default** — add
   `<cal:expand>` or a weekly series arrives as its master component with a DTSTART far in
   the past.
-- **Loader stub names must not collide with loaded tool names** — `registerLoader`
-  unregisters its own name after loading, which would delete the tool just added. Hence
-  `nc_search_query` rather than `nc_search`.
+- **Loader stub names must not collide with loaded tool names** — the loader and the
+  tools it unlocks share one global namespace. Hence `nc_search_query` rather than
+  `nc_search`.
+- **A restart must not break connected clients.** Sessions live in memory, so their IDs
+  become unknown after a restart. The default session manager answers those with HTTP 404
+  "Invalid session ID"; mcp-remote never re-initializes and Claude Desktop keeps the dead
+  proxy process across app restarts, so the connection stays broken until that process is
+  killed. `StatelessGeneratingSessionIdManager` validates only the ID format, and global
+  tool registration means a client's calls keep working across a restart.
 - The runtime image is `FROM scratch`: `time/tzdata` must stay imported in `main.go` or
   `time.LoadLocation` fails.
 

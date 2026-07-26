@@ -2,7 +2,7 @@ FROM golang:1.26-alpine AS build
 RUN apk add --no-cache ca-certificates
 WORKDIR /src
 COPY go.mod go.sum ./
-COPY main.go ./
+COPY *.go ./
 COPY internal/ ./internal/
 RUN go mod tidy && CGO_ENABLED=0 go build -ldflags="-s -w" -o /nextcloud-mcp .
 

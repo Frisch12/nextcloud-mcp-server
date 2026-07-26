@@ -15,7 +15,7 @@ The Nextcloud MCP server is a stateful HTTP service that translates MCP tool cal
 It acts as a protocol bridge: MCP clients (AI assistants) call tools via Streamable HTTP, and the server maps each tool to the appropriate Nextcloud API (REST, OCS, WebDAV, CalDAV, or CardDAV).
 
 The server supports multiple Nextcloud instances simultaneously, with a named configuration system and a thread-safe client registry.
-Domain tools are registered lazily — only loader stubs are visible at startup; full domain tool sets are loaded per-session on demand.
+Domain tools are registered globally but filtered per session — only loader stubs are visible at startup; a loader call reveals its domain's tools for that session.
 
 ## Components
 
@@ -110,17 +110,25 @@ MCP Client (receives tool result)
 ### Lazy Tool Loading Flow
 
 ```
+Startup: every domain tool is registered globally (srv.AddTool)
+         and recorded in `toolsets` as belonging to its loader's group
+  |
+  v
+tools/list  -> ToolFilter hides tools of groups not yet revealed
+               in this session
+  |
+  v
 MCP Client calls loader stub (e.g., nc_notes)
   |
+  | 1. Read session ID from the request context (withRPCContext)
+  | 2. toolsets.reveal(sessionID, "nc_notes")
+  | 3. Notify clients via tools/list_changed
   v
-main.go registerLoader handler
-  |
-  | 1. Resolve session from context (ClientSessionFromContext)
-  | 2. srv.AddSessionTools(sessionID, toolset...)   (toolset built once at startup)
-  | 3. srv.DeleteSessionTools(sessionID, loaderName)
-  | 4. Notify client via tools/list_changed
-  v
-Domain tools now visible only in this session
+Domain tools now listed for this session
+
+tools/call of a hidden tool -> allowed, and reveals its group.
+                               This is what makes a client survive a
+                               restart of this server.
 ```
 
 The loader stubs are self-describing: `registerLoader` builds each domain's
@@ -204,15 +212,28 @@ Infrastructure code (client, config, registry) is in `internal/nextcloud/`.
 Protocol helpers (iCal, vCard, WebDAV XML) are in `internal/dav/`.
 This prevents accidental imports and enforces clear boundaries.
 
-### Stateful Server with Lazy Tool Loading
+### Lazy Tool Loading Without Session-Scoped Tools
 
-The server uses `WithStateful(true)` so each MCP session has its own tool set.
-Only 11 tools are registered globally at startup: 4 config tools and 7 loader stubs.
-When a client calls a loader stub, the corresponding domain's `Tools()` function builds the full tool list and registers it into that session only via `AddSessionTools`.
-The loader stub then removes itself from the session.
+All tools are registered globally at startup, but `tools/list` only advertises 11 of them
+until a loader runs: 4 config tools and 7 loader stubs. A `ToolFilter` (see `toolsets.go`)
+decides visibility per session; a loader call marks its group as revealed.
 
-This keeps the initial tool list concise for MCP clients that display all available tools, and avoids loading domain code that the session never needs.
-A stateful (persistent) MCP connection is required — stateless connections cannot accumulate session-scoped tool registrations.
+Visibility is per session, so a second client still starts with the short list. The tools
+themselves are global, which is deliberate:
+
+- mcp-go keeps session state in memory, so a restart of this server invalidates every
+  session ID its clients hold.
+- Its HTTP transport only accepts its own unexported session type, so a session cannot be
+  re-registered from the outside — `AddSessionTools` then fails with `session not found`.
+- mcp-remote never re-initializes on its own, and Claude Desktop keeps the proxy process
+  alive across app restarts. With session-scoped tools the connection stayed broken until
+  that process was killed manually.
+
+Because the tools are global, a call always reaches its handler; the filter merely reveals
+the group so later listings match. Combined with
+`StatelessGeneratingSessionIdManager` — which validates only the format of a session ID
+instead of its existence — a connected client keeps working across a restart of this
+server without any action on the client side.
 
 ### Tool Annotations
 

@@ -48,9 +48,9 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 
 ### Lazy Tool Loading
 
-- **What:** At startup only 11 tools are registered globally: 4 config tools and 7 loader stubs (`nc_notes`, `nc_deck`, etc.). Calling a loader stub invokes `srv.AddSessionTools` with that domain's full tool list and removes the stub from the session.
-- **Why:** Keeps the initial tool list concise. MCP clients that enumerate all available tools at connection time see only the loaders, not 70+ tools they may never need.
-- **Requirement:** A stateful MCP connection is required (`WithStateful(true)` on the server). Stateless connections cannot hold per-session tool registrations.
+- **What:** Every tool is registered globally at startup, but `tools/list` advertises only 11 of them: 4 config tools and 7 loader stubs (`nc_notes`, `nc_deck`, etc.). A `ToolFilter` in `toolsets.go` hides a domain's tools until its loader ran in that session.
+- **Why:** Keeps the advertised tool list concise. MCP clients that enumerate all available tools at connection time see only the loaders, not 70+ tools they may never need.
+- **Note:** Visibility is per session, the registration is not. Calling a hidden tool is allowed and reveals its group — that is what lets a client survive a restart of this server. Do not switch this back to `AddSessionTools` (see "A Server Restart Must Not Strand Connected Clients").
 
 ### Registry Pattern for Multi-Instance
 
@@ -85,7 +85,7 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 | Instance | A named Nextcloud server configuration (host + credentials) | Not a running process — it is a config entry |
 | Registry | Thread-safe map of instance name to HTTP client | Not a service registry — it is an in-memory client pool |
 | Tool | An MCP tool — a function callable by AI assistants | Not a CLI command |
-| Loader Tool | A stub tool (e.g., `nc_notes`) that registers a domain's full tool set into the current session when called, then removes itself | Not a tool that does Nextcloud work — its only job is to expand the tool list |
+| Loader Tool | A stub tool (e.g., `nc_notes`) that makes a domain's tool set visible in `tools/list` for the current session | Not a tool that does Nextcloud work, and not a registration step — the tools exist all along, the loader only reveals them |
 | OCS | Nextcloud's "Open Collaboration Services" API envelope | Not a separate protocol — it is a JSON wrapper over HTTP |
 | CalDAV | Calendar protocol (WebDAV extension for iCalendar) | Not a REST API — uses PROPFIND/REPORT/PUT methods |
 | CardDAV | Contacts protocol (WebDAV extension for vCard) | Not a REST API — uses PROPFIND/PUT/MKCOL methods |
@@ -172,6 +172,13 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 - **What it looks like:** A `cal:expand` element is added whenever a time range is queried.
 - **Why it exists:** A time-range filter matches a recurring series but returns its master component, whose DTSTART may lie months in the past. Without expansion, "upcoming events" lists the past and availability lookups miss every occurrence.
 - **What to do:** Do not remove the expand element; the alternative is a client-side RRULE implementation.
+
+### A Server Restart Must Not Strand Connected Clients
+
+- **Where:** `main.go` (`StatelessGeneratingSessionIdManager`), `toolsets.go`
+- **What it looks like:** Domain tools are registered globally and merely filtered out of `tools/list`, instead of being attached to a session with `AddSessionTools`.
+- **Why it exists:** Session state lives in this process's memory. After a restart every client still sends the session ID it was given, and the default session manager answers those with HTTP 404 `Invalid session ID`. mcp-remote never re-initializes on its own, and Claude Desktop keeps that proxy process alive across app restarts — so the connection stays dead until the process is killed by hand. Attaching tools to a restored session does not help either: mcp-go's HTTP transport only accepts its own unexported session type, so `AddSessionTools` answers `session not found`.
+- **What to do:** Do not reintroduce `AddSessionTools`. Verify changes to this area with `scripts/restart-resilience-test.sh`, which drives a real mcp-remote proxy through a container restart and checks that a tool call still succeeds without any reload.
 
 ### Loader Stub Names Must Not Collide With Loaded Tools
 
