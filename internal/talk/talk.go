@@ -12,10 +12,21 @@ import (
 	"nextcloud-mcp-go/internal/nextcloud"
 )
 
-const talkAPI = "/ocs/v2.php/apps/spreed/api/v4"
+// Talk versions its endpoints independently: conversations live on v4, the chat
+// endpoints are still served under v1. Calling /chat on v4 answers OCS 998
+// ("Invalid query") rather than a 404, so the mismatch is easy to miss.
+const (
+	talkRoomAPI = "/ocs/v2.php/apps/spreed/api/v4"
+	talkChatAPI = "/ocs/v2.php/apps/spreed/api/v1"
+)
 
 type service struct {
 	reg *nextcloud.Registry
+}
+
+// token returns the conversation token ready for use inside a URL path.
+func token(req mcp.CallToolRequest) string {
+	return url.PathEscape(req.GetString("token", ""))
 }
 
 func (s *service) listConversations(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -23,7 +34,7 @@ func (s *service) listConversations(ctx context.Context, req mcp.CallToolRequest
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	data, _, err := nc.DoOCS("GET", talkAPI+"/room", nil)
+	data, _, err := nc.DoOCS("GET", talkRoomAPI+"/room", nil)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
@@ -49,7 +60,7 @@ func (s *service) getConversation(ctx context.Context, req mcp.CallToolRequest) 
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	data, _, err := nc.DoOCS("GET", talkAPI+"/room/"+req.GetString("token", ""), nil)
+	data, _, err := nc.DoOCS("GET", talkRoomAPI+"/room/"+token(req), nil)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
@@ -64,14 +75,16 @@ func (s *service) createConversation(ctx context.Context, req mcp.CallToolReques
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
+	roomType := 2
+	fmt.Sscanf(req.GetString("room_type", ""), "%d", &roomType)
 	body := map[string]any{
-		"roomType": req.GetString("room_type", ""),
+		"roomType": roomType,
 		"roomName": req.GetString("room_name", ""),
 	}
 	if v := req.GetString("invite", ""); v != "" {
 		body["invite"] = v
 	}
-	data, _, err := nc.DoOCS("POST", talkAPI+"/room", body)
+	data, _, err := nc.DoOCS("POST", talkRoomAPI+"/room", body)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
@@ -86,7 +99,7 @@ func (s *service) leaveConversation(ctx context.Context, req mcp.CallToolRequest
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	_, _, err = nc.DoOCS("DELETE", talkAPI+"/room/"+req.GetString("token", "")+"/participants/self", nil)
+	_, _, err = nc.DoOCS("DELETE", talkRoomAPI+"/room/"+token(req)+"/participants/self", nil)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
@@ -102,7 +115,7 @@ func (s *service) sendMessage(ctx context.Context, req mcp.CallToolRequest) (*mc
 	if v := req.GetString("reply_to", ""); v != "" {
 		body["replyTo"] = v
 	}
-	data, _, err := nc.DoOCS("POST", talkAPI+"/chat/"+req.GetString("token", ""), body)
+	data, _, err := nc.DoOCS("POST", talkChatAPI+"/chat/"+token(req), body)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
@@ -119,7 +132,7 @@ func (s *service) readMessages(ctx context.Context, req mcp.CallToolRequest) (*m
 	}
 	limit := req.GetString("limit", "50")
 	future := req.GetString("look_into_future", "0")
-	path := fmt.Sprintf("%s/chat/%s?limit=%s&lookIntoFuture=%s", talkAPI, url.PathEscape(req.GetString("token", "")), url.QueryEscape(limit), url.QueryEscape(future))
+	path := fmt.Sprintf("%s/chat/%s?limit=%s&lookIntoFuture=%s", talkChatAPI, token(req), url.QueryEscape(limit), url.QueryEscape(future))
 	data, _, err := nc.DoOCS("GET", path, nil)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
@@ -145,7 +158,7 @@ func (s *service) deleteMessage(ctx context.Context, req mcp.CallToolRequest) (*
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	path := fmt.Sprintf("%s/chat/%s/%s", talkAPI, req.GetString("token", ""), req.GetString("message_id", ""))
+	path := fmt.Sprintf("%s/chat/%s/%s", talkChatAPI, token(req), url.PathEscape(req.GetString("message_id", "")))
 	_, _, err = nc.DoOCS("DELETE", path, nil)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
@@ -159,7 +172,7 @@ func (s *service) addParticipant(ctx context.Context, req mcp.CallToolRequest) (
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 	body := map[string]any{"newParticipant": req.GetString("new_participant", "")}
-	path := talkAPI + "/room/" + req.GetString("token", "") + "/participants"
+	path := talkRoomAPI + "/room/" + token(req) + "/participants"
 	_, _, err = nc.DoOCS("POST", path, body)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
