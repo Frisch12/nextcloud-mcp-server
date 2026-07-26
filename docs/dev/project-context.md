@@ -131,6 +131,55 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 - **Why it exists:** WebDAV spec requires the Destination header to be an absolute URL.
 - **What to do:** Do not change this to a relative path — it will break.
 
+### SEARCH Lives on a Different Endpoint Than the Rest of Files
+
+- **Where:** `internal/files/files.go`, `nc_files_search` (`davPath` vs `webdavPath`)
+- **What it looks like:** File operations use `/remote.php/webdav`, but SEARCH goes to `/remote.php/dav/` with scope hrefs of the form `/files/{username}/...`.
+- **Why it exists:** Nextcloud registers the SEARCH plugin only on the dav endpoint. Against `/remote.php/webdav` Sabre answers HTTP 501 `NotImplemented`.
+- **What to do:** Do not "unify" the two constants.
+
+### Talk Versions Its Endpoints Per Resource
+
+- **Where:** `internal/talk/talk.go`, `talkRoomAPI` (v4) and `talkChatAPI` (v1)
+- **What it looks like:** Conversations use `api/v4`, chat uses `api/v1`.
+- **Why it exists:** Talk did not move the chat endpoints along with the room API.
+- **What to do:** Calling `/chat` on v4 answers OCS 998 ("Invalid query"), which looks like a malformed request rather than a wrong path. Whenever an OCS call returns 998, check the endpoint and version before the payload.
+
+### Deck Reorder Takes the Target Stack From the URL
+
+- **Where:** `internal/deck/deck.go`, `reorderCard`
+- **What it looks like:** The path is built with `target_stack_id`, not with the card's current `stack_id`.
+- **Why it exists:** Deck's handler binds `$stackId` from the route, and Nextcloud's dispatcher gives URL segments precedence over the request body. Passing the source stack answers HTTP 200 while the card never moves — a silent no-op.
+- **What to do:** Keep the target stack in the path. Deck's OCS routes (which omit the stack) are not available on every installation.
+
+### Deleting a Deck Board Is a Soft Delete
+
+- **Where:** `internal/deck/deck.go`, `listBoards` and `deleteBoard`
+- **What it looks like:** `listBoards` skips entries with `deletedAt > 0`.
+- **Why it exists:** Deck moves deleted boards to a trash. They keep appearing in `GET /boards` but answer HTTP 403 on access.
+- **What to do:** Permanent deletion is not available through the API — only the web UI's trash or the retention job removes a board.
+
+### Calendar Times Carry a TZID, Not a Z
+
+- **Where:** `internal/calendar/events.go` (`icalTime`, `timezoneID`), `internal/dav/ical.go` (`BuildVTimezone`)
+- **What it looks like:** With a timezone configured, events are written as `DTSTART;TZID=<zone>` plus a generated `VTIMEZONE` block. Only without a configured zone are values written as UTC.
+- **Why it exists:** A bare UTC value denotes the same instant, but Nextcloud's Unified Search renders it without zone conversion, and recurring series shift by an hour across a DST boundary.
+- **What to do:** Keep the UTC path for the unconfigured case — a local value without a zone would be a floating time that each client reads differently.
+
+### CalDAV Does Not Expand Recurrences On Its Own
+
+- **Where:** `internal/dav/xml.go`, `BuildCalendarQueryBody`
+- **What it looks like:** A `cal:expand` element is added whenever a time range is queried.
+- **Why it exists:** A time-range filter matches a recurring series but returns its master component, whose DTSTART may lie months in the past. Without expansion, "upcoming events" lists the past and availability lookups miss every occurrence.
+- **What to do:** Do not remove the expand element; the alternative is a client-side RRULE implementation.
+
+### Loader Stub Names Must Not Collide With Loaded Tools
+
+- **Where:** `main.go`, `registerLoader`; `internal/search/search.go`
+- **What it looks like:** The provider search tool is called `nc_search_query`, not `nc_search`.
+- **Why it exists:** The loader unregisters its own name after loading the toolset. A loaded tool with the same name is deleted right after it was added — the tool is silently unreachable for the whole session.
+- **What to do:** `registerLoader` now keeps the stub when a name collides. Do not name a domain tool exactly like its loader.
+
 ## External Dependencies and Systems
 
 | System | Purpose | Limitations | Notes |

@@ -198,7 +198,7 @@ List all boards accessible to the user.
 |-----------|------|----------|-------------|
 | `instance` | string | No | Nextcloud instance name |
 
-**Under the hood:** `GET /apps/deck/api/v1.0/boards`. Returns compact list with `id`, `title`, `color`, and `archived` status.
+**Under the hood:** `GET /apps/deck/api/v1.0/boards`. Returns compact list with `id`, `title`, `color`, and `archived` status. Boards in the trash (`deletedAt` set) are filtered out -- Deck keeps returning them although every access answers HTTP 403.
 
 #### nc_deck_get_board
 
@@ -232,7 +232,7 @@ Delete a board and all its contents.
 | `board_id` | string | Yes | Board ID |
 | `instance` | string | No | Nextcloud instance name |
 
-**Under the hood:** `DELETE /apps/deck/api/v1.0/boards/{board_id}`. Requires board owner permissions.
+**Under the hood:** `DELETE /apps/deck/api/v1.0/boards/{board_id}`. Requires board owner permissions. This is a soft delete -- the board moves to Deck's trash and stays recoverable. Permanent removal is not exposed via the API; use the Deck web UI or wait for the retention job.
 
 ### Stacks
 
@@ -245,7 +245,7 @@ List all stacks (columns) in a board.
 | `board_id` | string | Yes | Board ID |
 | `instance` | string | No | Nextcloud instance name |
 
-**Under the hood:** `GET /apps/deck/api/v1.0/boards/{board_id}/stacks`. Returns stacks with their cards included.
+**Under the hood:** `GET /apps/deck/api/v1.0/boards/{board_id}/stacks`. Returns stacks with their cards included. Card descriptions longer than 500 characters are truncated with a note -- use `nc_deck_get_card` for the full text.
 
 #### nc_deck_get_stack
 
@@ -310,7 +310,7 @@ List all cards in a stack.
 | `stack_id` | string | Yes | Stack ID |
 | `instance` | string | No | Nextcloud instance name |
 
-**Under the hood:** `GET /apps/deck/api/v1.0/boards/{board_id}/stacks/{stack_id}`. Extracts the `cards` array from the stack response.
+**Under the hood:** `GET /apps/deck/api/v1.0/boards/{board_id}/stacks/{stack_id}`. Extracts the `cards` array from the stack response. Card descriptions longer than 500 characters are truncated with a note -- use `nc_deck_get_card` for the full text.
 
 #### nc_deck_get_card
 
@@ -410,7 +410,7 @@ Move a card to a different stack or position.
 | `order` | string | Yes | New position order |
 | `instance` | string | No | Nextcloud instance name |
 
-**Under the hood:** `PUT /apps/deck/api/v1.0/boards/{board_id}/stacks/{stack_id}/cards/{card_id}/reorder` with `stackId` and `order` body.
+**Under the hood:** `PUT /apps/deck/api/v1.0/boards/{board_id}/stacks/{target_stack_id}/cards/{card_id}/reorder` with `stackId` and `order` body. The **target** stack goes into the path: the handler binds `$stackId` from the route and Nextcloud lets the URL segment win over the body, so passing the source stack answers HTTP 200 while the card never moves. Returns the cards whose order changed.
 
 ### Labels
 
@@ -528,7 +528,8 @@ Remove a user assignment from a card.
 
 **Required app:** [Talk (Spreed)](https://apps.nextcloud.com/apps/spreed)
 **Required permissions:** User must have Talk enabled. Conversation-level permissions apply per room.
-**API used:** OCS `/ocs/v2.php/apps/spreed/api/v4`
+**API used:** OCS `/ocs/v2.php/apps/spreed/api/v4` for conversations, `/ocs/v2.php/apps/spreed/api/v1` for chat.
+Talk versions its endpoints per resource -- calling `/chat` on v4 answers OCS 998 ("Invalid query"), which reads like a syntax error rather than a version mismatch.
 
 ### nc_talk_list_conversations
 
@@ -588,7 +589,7 @@ Send a message to a conversation.
 | `reply_to` | string | No | Message ID to reply to |
 | `instance` | string | No | Nextcloud instance name |
 
-**Under the hood:** `POST /ocs/v2.php/apps/spreed/api/v4/chat/{token}` with `message` and optional `replyTo`.
+**Under the hood:** `POST /ocs/v2.php/apps/spreed/api/v1/chat/{token}` with `message` and optional `replyTo`.
 
 ### nc_talk_read_messages
 
@@ -601,7 +602,7 @@ Read messages from a conversation.
 | `look_into_future` | string | No | `0` for history (default), `1` for new messages |
 | `instance` | string | No | Nextcloud instance name |
 
-**Under the hood:** `GET /ocs/v2.php/apps/spreed/api/v4/chat/{token}?limit=...&lookIntoFuture=...`. Returns compact list with `id`, `actorDisplayName`, `message`, `timestamp`, and `messageType`.
+**Under the hood:** `GET /ocs/v2.php/apps/spreed/api/v1/chat/{token}?limit=...&lookIntoFuture=...`. Returns compact list with `id`, `actorDisplayName`, `message`, `timestamp`, and `messageType`.
 
 ### nc_talk_delete_message
 
@@ -613,7 +614,7 @@ Delete a message from a conversation.
 | `message_id` | string | Yes | Message ID |
 | `instance` | string | No | Nextcloud instance name |
 
-**Under the hood:** `DELETE /ocs/v2.php/apps/spreed/api/v4/chat/{token}/{message_id}`.
+**Under the hood:** `DELETE /ocs/v2.php/apps/spreed/api/v1/chat/{token}/{message_id}`.
 
 ### nc_talk_add_participant
 
@@ -684,6 +685,13 @@ Search across all available providers at once.
 
 Calendar tools use the CalDAV protocol with iCalendar (RFC 5545) format for event data.
 
+**Timezones:** datetimes are given without a zone designator (`2026-08-15T10:00:00`) and are
+interpreted in the instance's configured timezone (see [Quick Start](quick-start.md#timezone)).
+With a timezone configured, events are written as `DTSTART;TZID=<zone>` plus a generated
+`VTIMEZONE` block, so an event requested for 10:00 shows up at 10:00 and recurring series keep
+their local time across daylight saving changes. Without one the values are written as UTC.
+Date-only values stay `VALUE=DATE` and carry no zone.
+
 ### nc_calendar_list
 
 List all calendars.
@@ -742,7 +750,7 @@ List events in a calendar within a date range.
 | `end_date` | string | No | End date (YYYY-MM-DD) |
 | `instance` | string | No | Nextcloud instance name |
 
-**Under the hood:** `REPORT` with a `calendar-query` body filtering for `VEVENT` components. If both dates are provided, adds a `time-range` filter. Parses the iCalendar data from each response and returns event properties as JSON.
+**Under the hood:** `REPORT` with a `calendar-query` body filtering for `VEVENT` components. If both dates are provided, adds a `time-range` filter together with `cal:expand`, so the server returns one component per occurrence instead of the master component of a recurring series. Parses the iCalendar data from each response and returns event properties as JSON; a `TZID` parameter is preserved alongside its property as `<PROPERTY>_TZID`, and properties that legitimately repeat (`ATTENDEE`, `EXDATE`, ...) are returned newline-separated.
 
 ### nc_calendar_get_event
 
@@ -1010,7 +1018,7 @@ Search for files by name pattern, MIME type, or favorites.
 
 At least one search condition is required.
 
-**Under the hood:** `SEARCH /remote.php/webdav` with a WebDAV SEARCH XML body. Conditions are combined with `<d:and>` when multiple are specified. Search runs server-side.
+**Under the hood:** `SEARCH /remote.php/dav/` with a WebDAV SEARCH XML body, scoped to `/files/{username}/{scope}`. Nextcloud registers the SEARCH plugin on the dav endpoint only; against `/remote.php/webdav` it answers HTTP 501. Conditions are combined with `<d:and>` when multiple are specified. Search runs server-side.
 
 ---
 
@@ -1034,14 +1042,17 @@ List all address books.
 
 ### nc_contacts_list
 
-List all contacts in an address book.
+List contacts in an address book.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `addressbook` | string | Yes | Address book name (URL slug, e.g., `contacts`) |
+| `limit` | string | No | Max contacts to return (default `100`, `0` = no limit) |
 | `instance` | string | No | Nextcloud instance name |
 
 **Under the hood:** `PROPFIND /{addressbook}/` with `Depth: 1`, requesting `getetag` and `card:address-data`. Parses each vCard and returns structured contact data with `href` and `etag`.
+
+Embedded binary properties (`PHOTO`, `LOGO`, `SOUND`, `KEY`) are replaced by a `<binary, N bytes>` marker; the same properties given as a URI are kept as-is. Without this the system address book (`z-server-generated--system`) returns several megabytes of base64 avatars in one response. When the limit truncates the result, the response says how many contacts exist.
 
 ### nc_contacts_create
 

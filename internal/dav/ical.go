@@ -265,6 +265,14 @@ func IsDateOnly(s string) bool {
 	return err == nil
 }
 
+// IsICalDateOnly reports whether a parsed iCalendar value is a DATE rather than
+// a DATE-TIME, i.e. "20260726" instead of "20260726T100000".
+func IsICalDateOnly(s string) bool {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
+	_, err := time.Parse("20060102", strings.TrimSpace(s))
+	return err == nil
+}
+
 // ── iCalendar Parser ──
 
 func ParseICalComponents(data string, compType string) []map[string]string {

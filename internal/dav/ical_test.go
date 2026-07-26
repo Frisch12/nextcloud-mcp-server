@@ -704,3 +704,14 @@ func TestEnsureVTimezone_LeavesExistingDefinitionAlone(t *testing.T) {
 		t.Errorf("expected exactly one VTIMEZONE block, got:\n%s", got)
 	}
 }
+
+func TestFormatICalDateIn_UTCFallbackStaysAnInstant(t *testing.T) {
+	// Arrange / Act — with no timezone configured the value must remain a real
+	// UTC instant, not a floating time every client reads in its own zone.
+	got := FormatICalDateIn("2026-08-15T10:00:00", time.UTC)
+
+	// Assert
+	if !strings.HasSuffix(got, "Z") {
+		t.Errorf("expected a UTC designator, got %q", got)
+	}
+}

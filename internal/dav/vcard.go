@@ -63,6 +63,18 @@ var binaryVCardFields = map[string]bool{
 	"key":   true,
 }
 
+// isURIValue reports whether a value references external content rather than
+// embedding it. A "data:" URI still carries the payload inline and counts as
+// binary.
+func isURIValue(v string) bool {
+	for _, scheme := range []string{"http://", "https://", "ftp://", "cid:"} {
+		if strings.HasPrefix(strings.ToLower(v), scheme) {
+			return true
+		}
+	}
+	return false
+}
+
 func ParseVCards(data string) []map[string]any {
 	var cards []map[string]any
 	data = strings.ReplaceAll(data, "\r\n", "\n")
@@ -101,8 +113,10 @@ func ParseVCards(data string) []map[string]any {
 			lk := strings.ToLower(key)
 			// Embedded binaries (base64 avatars in particular) are useless to a
 			// language model and dwarf everything else — a single system address
-			// book weighed in at several megabytes of PHOTO data.
-			if binaryVCardFields[lk] {
+			// book weighed in at several megabytes of PHOTO data. The same
+			// properties may instead hold a plain URI, which is short and worth
+			// keeping.
+			if binaryVCardFields[lk] && !isURIValue(value) {
 				current[lk] = fmt.Sprintf("<binary, %d bytes>", len(value))
 				continue
 			}

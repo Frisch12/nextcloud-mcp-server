@@ -409,3 +409,17 @@ func TestParseVCard_ReplacesBinaryPhotoWithMarker(t *testing.T) {
 		t.Error("expected raw base64 payload to be dropped")
 	}
 }
+
+func TestParseVCard_KeepsPhotoGivenAsURI(t *testing.T) {
+	// Arrange — vCard 4.0 allows PHOTO to reference external content
+	data := "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Jane Doe\r\n" +
+		"PHOTO;VALUE=URI:https://example.com/jane.png\r\nEND:VCARD\r\n"
+
+	// Act
+	card := ParseVCard(data)
+
+	// Assert — the reference is short and useful, so it must survive
+	if got, _ := card["photo"].(string); got != "https://example.com/jane.png" {
+		t.Errorf("expected the URI to be preserved, got %q", got)
+	}
+}

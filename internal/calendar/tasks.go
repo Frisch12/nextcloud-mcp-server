@@ -75,7 +75,8 @@ func (s *service) createTask(ctx context.Context, req mcp.CallToolRequest) (*mcp
 		if dav.IsDateOnly(v) {
 			props["DUE;VALUE=DATE"] = dav.FormatICalLocalIn(v, nc.Location())
 		} else {
-			props[withTZID("DUE", timezoneID(nc))] = dav.FormatICalLocalIn(v, nc.Location())
+			k, val := icalTime(nc, "DUE", v)
+			props[k] = val
 			vtimezone = dav.BuildVTimezone(nc.Location(), startYear(v, nc.Location()))
 		}
 	}
@@ -128,12 +129,13 @@ func (s *service) updateTask(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	if v := req.GetString("due", ""); v != "" {
 		// A date-only DUE must be marked as such; without VALUE=DATE the value
 		// is read as a malformed DATE-TIME.
-		key := withTZID("DUE", timezoneID(nc))
 		if dav.IsDateOnly(v) {
-			key = "DUE;VALUE=DATE"
+			updates["DUE;VALUE=DATE"] = dav.FormatICalLocalIn(v, nc.Location())
+		} else {
+			key, val := icalTime(nc, "DUE", v)
+			updates[key] = val
+			dueNeedsTZ = timezoneID(nc) != ""
 		}
-		updates[key] = dav.FormatICalLocalIn(v, nc.Location())
-		dueNeedsTZ = !dav.IsDateOnly(v)
 	}
 	if v := req.GetString("priority", ""); v != "" {
 		updates["PRIORITY"] = v
@@ -150,7 +152,7 @@ func (s *service) updateTask(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	}
 
 	updated := dav.UpdateICalComponent(string(data), "VTODO", updates)
-	if dueNeedsTZ && timezoneID(nc) != "" {
+	if dueNeedsTZ {
 		updated = dav.EnsureVTimezone(updated, nc.Location(), time.Now().In(nc.Location()).Year())
 	}
 	headers := map[string]string{"Content-Type": "text/calendar; charset=utf-8"}

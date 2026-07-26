@@ -42,6 +42,18 @@ func withTZID(prop, tzid string) string {
 	return prop + ";TZID=" + tzid
 }
 
+// icalTime renders a timestamp argument for the given property. With a
+// timezone configured the value is local and the key carries TZID; without one
+// it is written as UTC. A local value under an unnamed zone would be a floating
+// time, which every client is free to interpret in its own zone.
+func icalTime(nc *nextcloud.Client, prop, value string) (key, val string) {
+	tzid := timezoneID(nc)
+	if tzid == "" {
+		return prop, dav.FormatICalDateIn(value, nc.Location())
+	}
+	return withTZID(prop, tzid), dav.FormatICalLocalIn(value, nc.Location())
+}
+
 // startYear is the year the VTIMEZONE transitions are derived from.
 func startYear(start string, loc *time.Location) int {
 	if t, ok := dav.ParseNaiveTime(start, loc); ok {
@@ -60,6 +72,22 @@ func eventTime(comp map[string]string, key string, loc *time.Location) time.Time
 		}
 	}
 	return parseICalTime(comp[key], loc)
+}
+
+// occurrenceEnd is when an event stops being current. DTEND wins; without it
+// RFC 5545 gives a date-only event one day and a timed event zero duration.
+func occurrenceEnd(comp map[string]string, loc *time.Location) time.Time {
+	if end := eventTime(comp, "DTEND", loc); !end.IsZero() {
+		return end
+	}
+	start := eventTime(comp, "DTSTART", loc)
+	if start.IsZero() {
+		return time.Time{}
+	}
+	if dav.IsICalDateOnly(comp["DTSTART"]) {
+		return start.AddDate(0, 0, 1)
+	}
+	return start
 }
 
 // parseICalTime reads an iCalendar value. Values ending in Z are UTC; values
@@ -181,15 +209,24 @@ func (s *service) createEvent(ctx context.Context, req mcp.CallToolRequest) (*mc
 	// same way the Nextcloud clients store them. A bare UTC value would denote
 	// the same instant but renders with the wrong wall-clock time wherever a
 	// component skips the zone conversion (Nextcloud's search results do).
-	tzid := timezoneID(nc)
 	var vtimezone string
 	if allDay || dav.IsDateOnly(start) {
 		props["DTSTART;VALUE=DATE"] = dav.FormatICalLocalIn(start, nc.Location())
-		if end := req.GetString("end_datetime", ""); end != "" {
+		end := req.GetString("end_datetime", "")
+		if end == "" {
+			// An all-day event without DTEND is skipped by every time-range
+			// REPORT, making it invisible to listing and availability lookups.
+			// DTEND is exclusive, so a single day ends on the next one.
+			if t, err := time.ParseInLocation("2006-01-02", start, nc.Location()); err == nil {
+				end = t.AddDate(0, 0, 1).Format("2006-01-02")
+			}
+		}
+		if end != "" {
 			props["DTEND;VALUE=DATE"] = dav.FormatICalLocalIn(end, nc.Location())
 		}
 	} else {
-		props[withTZID("DTSTART", tzid)] = dav.FormatICalLocalIn(start, nc.Location())
+		k, v := icalTime(nc, "DTSTART", start)
+		props[k] = v
 		end := req.GetString("end_datetime", "")
 		if end == "" {
 			if t, err := time.Parse("2006-01-02T15:04:05", start); err == nil {
@@ -197,7 +234,8 @@ func (s *service) createEvent(ctx context.Context, req mcp.CallToolRequest) (*mc
 			}
 		}
 		if end != "" {
-			props[withTZID("DTEND", tzid)] = dav.FormatICalLocalIn(end, nc.Location())
+			k, v := icalTime(nc, "DTEND", end)
+			props[k] = v
 		}
 		vtimezone = dav.BuildVTimezone(nc.Location(), startYear(start, nc.Location()))
 	}
@@ -336,19 +374,29 @@ func (s *service) updateEvent(ctx context.Context, req mcp.CallToolRequest) (*mc
 		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d fetching event", status)), nil
 	}
 
-	tzid := timezoneID(nc)
 	updates := map[string]string{}
-	touchesTime := false
+	needsVTimezone := false
+	// The tool accepts both datetimes and date-only values here; a date must
+	// keep VALUE=DATE and must not gain a TZID, which RFC 5545 disallows on
+	// DATE values.
+	setTime := func(prop, v string) {
+		if dav.IsDateOnly(v) {
+			updates[prop+";VALUE=DATE"] = dav.FormatICalLocalIn(v, nc.Location())
+			return
+		}
+		k, val := icalTime(nc, prop, v)
+		updates[k] = val
+		needsVTimezone = needsVTimezone || timezoneID(nc) != ""
+	}
+
 	if v := req.GetString("title", ""); v != "" {
 		updates["SUMMARY"] = v
 	}
 	if v := req.GetString("start_datetime", ""); v != "" {
-		updates[withTZID("DTSTART", tzid)] = dav.FormatICalLocalIn(v, nc.Location())
-		touchesTime = true
+		setTime("DTSTART", v)
 	}
 	if v := req.GetString("end_datetime", ""); v != "" {
-		updates[withTZID("DTEND", tzid)] = dav.FormatICalLocalIn(v, nc.Location())
-		touchesTime = true
+		setTime("DTEND", v)
 	}
 	if v := req.GetString("description", ""); v != "" {
 		updates["DESCRIPTION"] = v
@@ -364,7 +412,7 @@ func (s *service) updateEvent(ctx context.Context, req mcp.CallToolRequest) (*mc
 	}
 
 	updated := dav.UpdateICalComponent(string(data), "VEVENT", updates)
-	if touchesTime && tzid != "" {
+	if needsVTimezone {
 		// The rewritten DTSTART now references a TZID; make sure the calendar
 		// object actually defines it.
 		updated = dav.EnsureVTimezone(updated, nc.Location(), time.Now().In(nc.Location()).Year())
@@ -460,8 +508,10 @@ func (s *service) upcoming(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 				// A recurring series whose master started long ago still matches
 				// the time-range filter. With server-side expansion each
 				// occurrence carries its own DTSTART, so drop what is already
-				// over instead of presenting it as "upcoming".
-				if start := eventTime(e, "DTSTART", nc.Location()); !start.IsZero() && start.Before(now) {
+				// over instead of presenting it as "upcoming". The cut-off is
+				// the end, not the start — a meeting running right now and an
+				// all-day event for today are still upcoming.
+				if end := occurrenceEnd(e, nc.Location()); !end.IsZero() && end.Before(now) {
 					continue
 				}
 				e["calendar"] = cn
