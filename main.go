@@ -83,12 +83,11 @@ func main() {
 		server.WithEndpointPath("/mcp"),
 		server.WithStateful(true),
 		// Sessions live in memory, so every restart of this server invalidates
-		// the IDs its clients still hold. The strict manager answers those with
+		// the IDs its clients still hold. The default manager answers those with
 		// HTTP 404 "Invalid session ID", and neither mcp-remote nor Claude
 		// Desktop recovers from that — the connection stays dead until the
-		// proxy process itself is restarted. Validating only the ID format lets
-		// an unknown session be adopted instead of rejected.
-		server.WithSessionIdManager(&server.StatelessGeneratingSessionIdManager{}),
+		// proxy process itself is restarted.
+		server.WithSessionIdManager(&tolerantSessionIdManager{}),
 		server.WithHTTPContextFunc(httpContext),
 	)
 

@@ -27,6 +27,29 @@ import (
 // whether or not this process has seen the loader before, and calling a hidden
 // tool simply reveals its group.
 
+// tolerantSessionIdManager issues real session IDs but never rejects one.
+//
+// mcp-go's stateless-generating manager still validates the ID *format*, which
+// rejects the empty header mcp-remote sends with its proxy handshake: the
+// client's own initialize creates a second session, and the notification that
+// follows carries no ID at all. The resulting 404s are harmless — the call
+// itself succeeds — but they are logged as "Invalid session ID", the exact
+// signature of a genuinely broken connection. Accepting them keeps that signal
+// meaningful.
+type tolerantSessionIdManager struct {
+	inner server.StatelessGeneratingSessionIdManager
+}
+
+func (m *tolerantSessionIdManager) Generate() string { return m.inner.Generate() }
+
+func (m *tolerantSessionIdManager) Validate(string) (isTerminated bool, err error) {
+	return false, nil
+}
+
+func (m *tolerantSessionIdManager) Terminate(sessionID string) (isNotAllowed bool, err error) {
+	return m.inner.Terminate(sessionID)
+}
+
 type toolsets struct {
 	// group name (the loader's tool name) -> tools it unlocks
 	groups map[string][]server.ServerTool
