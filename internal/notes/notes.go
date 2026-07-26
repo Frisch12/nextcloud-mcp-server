@@ -336,7 +336,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		},
 		{
 			Tool: mcp.NewTool("nc_notes_append",
-				mcp.WithDescription("Append content to the end of an existing note (no etag required)"),
+				mcp.WithDescription("Append content to the end of an existing note, separated by a markdown rule (---). No etag required"),
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
