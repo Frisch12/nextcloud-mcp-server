@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,13 +23,62 @@ func calendarBasePath(nc *nextcloud.Client) string {
 	return fmt.Sprintf("/remote.php/dav/calendars/%s", nc.Username())
 }
 
-func parseICalTime(s string) time.Time {
-	for _, layout := range []string{
-		"20060102T150405Z",
-		"20060102T150405",
-		"20060102",
-	} {
-		if t, err := time.Parse(layout, s); err == nil {
+// timezoneID is the IANA name written into TZID parameters. UTC needs no
+// parameter — a bare value is unambiguous there.
+func timezoneID(nc *nextcloud.Client) string {
+	name := nc.Location().String()
+	if name == "UTC" || name == "Local" {
+		return ""
+	}
+	return name
+}
+
+// withTZID builds a property key carrying the timezone parameter, e.g.
+// "DTSTART;TZID=Europe/Berlin".
+func withTZID(prop, tzid string) string {
+	if tzid == "" {
+		return prop
+	}
+	return prop + ";TZID=" + tzid
+}
+
+// startYear is the year the VTIMEZONE transitions are derived from.
+func startYear(start string, loc *time.Location) int {
+	if t, ok := dav.ParseNaiveTime(start, loc); ok {
+		return t.In(loc).Year()
+	}
+	return time.Now().In(loc).Year()
+}
+
+// eventTime resolves a timestamp property of a parsed component, honouring the
+// TZID parameter the parser preserved alongside it. Falls back to loc for
+// floating values.
+func eventTime(comp map[string]string, key string, loc *time.Location) time.Time {
+	if tzid := comp[key+"_TZID"]; tzid != "" {
+		if l, err := time.LoadLocation(tzid); err == nil {
+			return parseICalTime(comp[key], l)
+		}
+	}
+	return parseICalTime(comp[key], loc)
+}
+
+// parseICalTime reads an iCalendar value. Values ending in Z are UTC; values
+// without a designator are local wall-clock time and are read in loc, so that
+// comparisons against wall-clock business hours line up.
+func parseICalTime(s string, loc *time.Location) time.Time {
+	if loc == nil {
+		loc = time.UTC
+	}
+	// Repeated properties are collected newline-separated by the parser; for a
+	// timestamp only the first occurrence is meaningful.
+	s, _, _ = strings.Cut(s, "\n")
+	s = strings.TrimSpace(s)
+
+	if t, err := time.Parse("20060102T150405Z", s); err == nil {
+		return t.In(loc)
+	}
+	for _, layout := range []string{"20060102T150405", "20060102"} {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
 			return t
 		}
 	}
@@ -52,7 +102,7 @@ func (s *service) listCalendars(ctx context.Context, req mcp.CallToolRequest) (*
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	var calendars []map[string]string
+	calendars := []map[string]string{}
 	basePath := calendarBasePath(nc) + "/"
 	for _, r := range ms.Responses {
 		if r.Href == basePath {
@@ -127,13 +177,19 @@ func (s *service) createEvent(ctx context.Context, req mcp.CallToolRequest) (*mc
 	if v, ok := req.GetArguments()["all_day"].(bool); ok {
 		allDay = v
 	}
+	// Times are written as local values bound to the instance timezone, the
+	// same way the Nextcloud clients store them. A bare UTC value would denote
+	// the same instant but renders with the wrong wall-clock time wherever a
+	// component skips the zone conversion (Nextcloud's search results do).
+	tzid := timezoneID(nc)
+	var vtimezone string
 	if allDay || dav.IsDateOnly(start) {
-		props["DTSTART;VALUE=DATE"] = dav.FormatICalDate(start)
+		props["DTSTART;VALUE=DATE"] = dav.FormatICalLocalIn(start, nc.Location())
 		if end := req.GetString("end_datetime", ""); end != "" {
-			props["DTEND;VALUE=DATE"] = dav.FormatICalDate(end)
+			props["DTEND;VALUE=DATE"] = dav.FormatICalLocalIn(end, nc.Location())
 		}
 	} else {
-		props["DTSTART"] = dav.FormatICalDate(start)
+		props[withTZID("DTSTART", tzid)] = dav.FormatICalLocalIn(start, nc.Location())
 		end := req.GetString("end_datetime", "")
 		if end == "" {
 			if t, err := time.Parse("2006-01-02T15:04:05", start); err == nil {
@@ -141,8 +197,9 @@ func (s *service) createEvent(ctx context.Context, req mcp.CallToolRequest) (*mc
 			}
 		}
 		if end != "" {
-			props["DTEND"] = dav.FormatICalDate(end)
+			props[withTZID("DTEND", tzid)] = dav.FormatICalLocalIn(end, nc.Location())
 		}
+		vtimezone = dav.BuildVTimezone(nc.Location(), startYear(start, nc.Location()))
 	}
 
 	if v := req.GetString("description", ""); v != "" {
@@ -179,7 +236,7 @@ func (s *service) createEvent(ctx context.Context, req mcp.CallToolRequest) (*mc
 	if reminderMin > 0 {
 		eventComp += fmt.Sprintf("BEGIN:VALARM\r\nTRIGGER:-PT%dM\r\nACTION:DISPLAY\r\nDESCRIPTION:Reminder\r\nEND:VALARM\r\n", reminderMin)
 	}
-	ical := dav.WrapCalendar(eventComp)
+	ical := dav.WrapCalendarWithTZ(eventComp, vtimezone)
 	calPath := fmt.Sprintf("%s/%s/%s.ics", calendarBasePath(nc), req.GetString("calendar_name", ""), uid)
 	headers := map[string]string{"Content-Type": "text/calendar; charset=utf-8"}
 	_, status, err := nc.DoRaw("PUT", calPath, []byte(ical), headers)
@@ -223,7 +280,7 @@ func (s *service) listEvents(ctx context.Context, req mcp.CallToolRequest) (*mcp
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 
-	var events []map[string]string
+	events := []map[string]string{}
 	for _, r := range ms.Responses {
 		prop := dav.ExtractPropOK(r)
 		if prop == nil || prop.CalendarData == "" {
@@ -279,15 +336,19 @@ func (s *service) updateEvent(ctx context.Context, req mcp.CallToolRequest) (*mc
 		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d fetching event", status)), nil
 	}
 
+	tzid := timezoneID(nc)
 	updates := map[string]string{}
+	touchesTime := false
 	if v := req.GetString("title", ""); v != "" {
 		updates["SUMMARY"] = v
 	}
 	if v := req.GetString("start_datetime", ""); v != "" {
-		updates["DTSTART"] = dav.FormatICalDate(v)
+		updates[withTZID("DTSTART", tzid)] = dav.FormatICalLocalIn(v, nc.Location())
+		touchesTime = true
 	}
 	if v := req.GetString("end_datetime", ""); v != "" {
-		updates["DTEND"] = dav.FormatICalDate(v)
+		updates[withTZID("DTEND", tzid)] = dav.FormatICalLocalIn(v, nc.Location())
+		touchesTime = true
 	}
 	if v := req.GetString("description", ""); v != "" {
 		updates["DESCRIPTION"] = v
@@ -303,6 +364,11 @@ func (s *service) updateEvent(ctx context.Context, req mcp.CallToolRequest) (*mc
 	}
 
 	updated := dav.UpdateICalComponent(string(data), "VEVENT", updates)
+	if touchesTime && tzid != "" {
+		// The rewritten DTSTART now references a TZID; make sure the calendar
+		// object actually defines it.
+		updated = dav.EnsureVTimezone(updated, nc.Location(), time.Now().In(nc.Location()).Year())
+	}
 	headers := map[string]string{"Content-Type": "text/calendar; charset=utf-8"}
 	_, status, err = nc.DoRaw("PUT", path, []byte(updated), headers)
 	if err != nil {
@@ -373,7 +439,7 @@ func (s *service) upcoming(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 		}
 	}
 
-	var allEvents []map[string]string
+	allEvents := []map[string]string{}
 	body := dav.BuildCalendarQueryBody("VEVENT", tr)
 	for _, cn := range calNames {
 		calPath := fmt.Sprintf("%s/%s/", calendarBasePath(nc), cn)
@@ -391,12 +457,23 @@ func (s *service) upcoming(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 				continue
 			}
 			for _, e := range dav.ParseICalEvents(prop.CalendarData) {
+				// A recurring series whose master started long ago still matches
+				// the time-range filter. With server-side expansion each
+				// occurrence carries its own DTSTART, so drop what is already
+				// over instead of presenting it as "upcoming".
+				if start := eventTime(e, "DTSTART", nc.Location()); !start.IsZero() && start.Before(now) {
+					continue
+				}
 				e["calendar"] = cn
 				allEvents = append(allEvents, e)
 			}
 		}
 	}
 
+	sort.SliceStable(allEvents, func(i, j int) bool {
+		return eventTime(allEvents[i], "DTSTART", nc.Location()).
+			Before(eventTime(allEvents[j], "DTSTART", nc.Location()))
+	})
 	if len(allEvents) > maxResults {
 		allEvents = allEvents[:maxResults]
 	}
@@ -413,17 +490,21 @@ func (s *service) findAvailability(ctx context.Context, req mcp.CallToolRequest)
 	duration := 60
 	fmt.Sscanf(req.GetString("duration_minutes", "60"), "%d", &duration)
 
-	now := time.Now()
+	// Business hours and day boundaries are wall-clock concepts — everything
+	// here runs in the instance timezone, not in UTC.
+	loc := nc.Location()
+	now := time.Now().In(loc)
 	startDate := now
 	endDate := now.AddDate(0, 0, 7)
 	if sv := req.GetString("date_range_start", ""); sv != "" {
-		if t, err := time.Parse("2006-01-02", sv); err == nil {
+		if t, err := time.ParseInLocation("2006-01-02", sv, loc); err == nil {
 			startDate = t
 		}
 	}
 	if ev := req.GetString("date_range_end", ""); ev != "" {
-		if t, err := time.Parse("2006-01-02", ev); err == nil {
-			endDate = t
+		if t, err := time.ParseInLocation("2006-01-02", ev, loc); err == nil {
+			// date_range_end is inclusive, matching nc_calendar_list_events.
+			endDate = t.AddDate(0, 0, 1)
 		}
 	}
 
@@ -472,8 +553,8 @@ func (s *service) findAvailability(ctx context.Context, req mcp.CallToolRequest)
 						continue
 					}
 					for _, ev := range dav.ParseICalEvents(ep.CalendarData) {
-						evStart := parseICalTime(ev["DTSTART"])
-						evEnd := parseICalTime(ev["DTEND"])
+						evStart := eventTime(ev, "DTSTART", loc)
+						evEnd := eventTime(ev, "DTEND", loc)
 						if !evStart.IsZero() && !evEnd.IsZero() {
 							busySlots = append(busySlots, struct{ start, end time.Time }{evStart, evEnd})
 						}
@@ -483,7 +564,7 @@ func (s *service) findAvailability(ctx context.Context, req mcp.CallToolRequest)
 		}
 	}
 
-	var freeSlots []map[string]string
+	freeSlots := []map[string]string{}
 	for d := startDate; d.Before(endDate); d = d.AddDate(0, 0, 1) {
 		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
 			continue

@@ -35,7 +35,7 @@ func (s *service) listTasks(ctx context.Context, req mcp.CallToolRequest) (*mcp.
 	}
 
 	statusFilter := strings.ToUpper(req.GetString("status_filter", ""))
-	var tasks []map[string]string
+	tasks := []map[string]string{}
 	for _, r := range ms.Responses {
 		prop := dav.ExtractPropOK(r)
 		if prop == nil || prop.CalendarData == "" {
@@ -70,11 +70,13 @@ func (s *service) createTask(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	if v := req.GetString("description", ""); v != "" {
 		props["DESCRIPTION"] = v
 	}
+	var vtimezone string
 	if v := req.GetString("due", ""); v != "" {
 		if dav.IsDateOnly(v) {
-			props["DUE;VALUE=DATE"] = dav.FormatICalDate(v)
+			props["DUE;VALUE=DATE"] = dav.FormatICalLocalIn(v, nc.Location())
 		} else {
-			props["DUE"] = dav.FormatICalDate(v)
+			props[withTZID("DUE", timezoneID(nc))] = dav.FormatICalLocalIn(v, nc.Location())
+			vtimezone = dav.BuildVTimezone(nc.Location(), startYear(v, nc.Location()))
 		}
 	}
 	if v := req.GetString("priority", ""); v != "" {
@@ -87,7 +89,7 @@ func (s *service) createTask(ctx context.Context, req mcp.CallToolRequest) (*mcp
 		props["STATUS"] = v
 	}
 
-	ical := dav.WrapCalendar(dav.BuildVTodo(props))
+	ical := dav.WrapCalendarWithTZ(dav.BuildVTodo(props), vtimezone)
 	path := fmt.Sprintf("%s/%s/%s.ics", calendarBasePath(nc), req.GetString("calendar_name", ""), uid)
 	headers := map[string]string{"Content-Type": "text/calendar; charset=utf-8"}
 	_, status, err := nc.DoRaw("PUT", path, []byte(ical), headers)
@@ -116,6 +118,7 @@ func (s *service) updateTask(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	}
 
 	updates := map[string]string{}
+	dueNeedsTZ := false
 	if v := req.GetString("summary", ""); v != "" {
 		updates["SUMMARY"] = v
 	}
@@ -123,7 +126,14 @@ func (s *service) updateTask(ctx context.Context, req mcp.CallToolRequest) (*mcp
 		updates["DESCRIPTION"] = v
 	}
 	if v := req.GetString("due", ""); v != "" {
-		updates["DUE"] = dav.FormatICalDate(v)
+		// A date-only DUE must be marked as such; without VALUE=DATE the value
+		// is read as a malformed DATE-TIME.
+		key := withTZID("DUE", timezoneID(nc))
+		if dav.IsDateOnly(v) {
+			key = "DUE;VALUE=DATE"
+		}
+		updates[key] = dav.FormatICalLocalIn(v, nc.Location())
+		dueNeedsTZ = !dav.IsDateOnly(v)
 	}
 	if v := req.GetString("priority", ""); v != "" {
 		updates["PRIORITY"] = v
@@ -140,6 +150,9 @@ func (s *service) updateTask(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	}
 
 	updated := dav.UpdateICalComponent(string(data), "VTODO", updates)
+	if dueNeedsTZ && timezoneID(nc) != "" {
+		updated = dav.EnsureVTimezone(updated, nc.Location(), time.Now().In(nc.Location()).Year())
+	}
 	headers := map[string]string{"Content-Type": "text/calendar; charset=utf-8"}
 	_, status, err = nc.DoRaw("PUT", path, []byte(updated), headers)
 	if err != nil {

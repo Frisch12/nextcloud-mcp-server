@@ -7,8 +7,13 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+
+	// The runtime image is built FROM scratch and carries no zoneinfo database,
+	// so the timezone data has to be embedded for time.LoadLocation to work.
+	_ "time/tzdata"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -121,7 +126,11 @@ func registerLoader(srv *server.MCPServer, reg *nextcloud.Registry, name, summar
 			if err := srv.AddSessionTools(sessionID, toolset...); err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("Failed to load tools: %v", err)), nil
 			}
-			srv.DeleteSessionTools(sessionID, name)
+			// Hide the stub again — but never when a loaded tool shares its
+			// name, or the delete would remove the tool just registered.
+			if !slices.Contains(names, name) {
+				srv.DeleteSessionTools(sessionID, name)
+			}
 			return mcp.NewToolResultText(resultText), nil
 		},
 	)
@@ -139,6 +148,7 @@ func registerConfigTools(srv *server.MCPServer, reg *nextcloud.Registry) {
 			mcp.WithString("username", mcp.Description("Username"), mcp.Required()),
 			mcp.WithString("password", mcp.Description("App password"), mcp.Required()),
 			mcp.WithBoolean("insecure", mcp.Description("Skip TLS verification")),
+			mcp.WithString("timezone", mcp.Description("IANA timezone for calendar times, e.g. 'Europe/Berlin' (default: $TZ, else UTC)")),
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			name := req.GetString("name", "")
@@ -146,6 +156,7 @@ func registerConfigTools(srv *server.MCPServer, reg *nextcloud.Registry) {
 				Host:     req.GetString("host", ""),
 				Username: req.GetString("username", ""),
 				Password: req.GetString("password", ""),
+				Timezone: req.GetString("timezone", ""),
 			}
 			if v, ok := req.GetArguments()["insecure"].(bool); ok {
 				inst.Insecure = v

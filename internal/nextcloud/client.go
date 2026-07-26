@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"os"
 	"time"
 )
 
@@ -15,6 +16,7 @@ type Client struct {
 	baseURL  string
 	username string
 	password string
+	location *time.Location
 	http     *http.Client
 }
 
@@ -28,6 +30,7 @@ func NewClient(cfg InstanceConfig) *Client {
 		baseURL:  cfg.Host,
 		username: cfg.Username,
 		password: cfg.Password,
+		location: resolveLocation(cfg.Timezone),
 		http: &http.Client{
 			Transport: transport,
 			Timeout:   30 * time.Second,
@@ -35,8 +38,27 @@ func NewClient(cfg InstanceConfig) *Client {
 	}
 }
 
+// resolveLocation turns a configured IANA timezone name into a *time.Location,
+// falling back to $TZ and finally UTC. An unknown name must not be fatal — the
+// server keeps working, times are then treated as UTC.
+func resolveLocation(name string) *time.Location {
+	for _, candidate := range []string{name, os.Getenv("TZ")} {
+		if candidate == "" {
+			continue
+		}
+		if loc, err := time.LoadLocation(candidate); err == nil {
+			return loc
+		}
+	}
+	return time.UTC
+}
+
 func (c *Client) Username() string { return c.username }
 func (c *Client) BaseURL() string  { return c.baseURL }
+
+// Location is the timezone naive datetimes from tool arguments are interpreted
+// in, and that DAV responses are rendered back into.
+func (c *Client) Location() *time.Location { return c.location }
 
 func (c *Client) do(method, path string, body io.Reader, headers map[string]string) ([]byte, int, error) {
 	url := c.baseURL + path

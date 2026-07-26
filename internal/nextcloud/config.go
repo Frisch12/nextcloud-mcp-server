@@ -12,6 +12,9 @@ type InstanceConfig struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
 	Insecure bool   `json:"insecure,omitempty"`
+	// Timezone is the IANA name (e.g. "Europe/Berlin") that naive datetimes in
+	// tool arguments are interpreted in. Empty falls back to $TZ, then UTC.
+	Timezone string `json:"timezone,omitempty"`
 }
 
 type Config struct {

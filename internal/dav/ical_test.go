@@ -486,3 +486,221 @@ func TestUpdateICalComponent_EmptyUpdateValueRemovesProperty(t *testing.T) {
 		t.Error("expected SUMMARY to be preserved")
 	}
 }
+
+func TestParseICalComponents_QuotedColonInParameter(t *testing.T) {
+	// Arrange — a quoted parameter value containing a colon must not be
+	// mistaken for the value separator.
+	data := "BEGIN:VEVENT\r\n" +
+		"UID:uid-q@test\r\n" +
+		`ATTENDEE;CN=Team;EMAIL="circle+abc@example.com":mailto:person@example.com` + "\r\n" +
+		"END:VEVENT\r\n"
+
+	// Act
+	events := ParseICalComponents(data, "VEVENT")
+
+	// Assert
+	if len(events) != 1 {
+		t.Fatalf("expected 1 event, got %d", len(events))
+	}
+	if got := events[0]["ATTENDEE"]; got != "mailto:person@example.com" {
+		t.Errorf("expected value after the unquoted colon, got %q", got)
+	}
+}
+
+func TestParseICalComponents_RepeatedPropertiesAreCollected(t *testing.T) {
+	// Arrange
+	data := "BEGIN:VEVENT\r\n" +
+		"UID:uid-r@test\r\n" +
+		"ATTENDEE:mailto:a@example.com\r\n" +
+		"ATTENDEE:mailto:b@example.com\r\n" +
+		"ATTENDEE:mailto:c@example.com\r\n" +
+		"END:VEVENT\r\n"
+
+	// Act
+	events := ParseICalComponents(data, "VEVENT")
+
+	// Assert — all three survive instead of the last one overwriting the rest
+	want := "mailto:a@example.com\nmailto:b@example.com\nmailto:c@example.com"
+	if got := events[0]["ATTENDEE"]; got != want {
+		t.Errorf("expected all attendees collected, got %q", got)
+	}
+}
+
+func TestParseICalComponents_KeepsTZIDParameter(t *testing.T) {
+	// Arrange
+	data := "BEGIN:VEVENT\r\n" +
+		"UID:uid-t@test\r\n" +
+		"DTSTART;TZID=Europe/Berlin:20260815T100000\r\n" +
+		"END:VEVENT\r\n"
+
+	// Act
+	events := ParseICalComponents(data, "VEVENT")
+
+	// Assert
+	if got := events[0]["DTSTART"]; got != "20260815T100000" {
+		t.Errorf("expected bare value, got %q", got)
+	}
+	if got := events[0]["DTSTART_TZID"]; got != "Europe/Berlin" {
+		t.Errorf("expected TZID to be preserved, got %q", got)
+	}
+}
+
+func TestFormatICalDateIn_ConvertsLocalWallClockToUTC(t *testing.T) {
+	// Arrange
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+
+	// Act — 10:00 in Berlin during CEST is 08:00 UTC
+	got := FormatICalDateIn("2026-08-15T10:00:00", berlin)
+
+	// Assert
+	if got != "20260815T080000Z" {
+		t.Errorf("expected 20260815T080000Z, got %q", got)
+	}
+}
+
+func TestFormatICalDateIn_DateOnlyStaysZoneless(t *testing.T) {
+	// Arrange
+	berlin, _ := time.LoadLocation("Europe/Berlin")
+
+	// Act
+	got := FormatICalDateIn("2026-08-15", berlin)
+
+	// Assert — an all-day date must not be shifted into the previous day
+	if got != "20260815" {
+		t.Errorf("expected 20260815, got %q", got)
+	}
+}
+
+func TestFormatICalDateIn_HonoursExplicitOffset(t *testing.T) {
+	// Arrange
+	berlin, _ := time.LoadLocation("Europe/Berlin")
+
+	// Act
+	got := FormatICalDateIn("2026-08-15T10:00:00+02:00", berlin)
+
+	// Assert
+	if got != "20260815T080000Z" {
+		t.Errorf("expected 20260815T080000Z, got %q", got)
+	}
+}
+
+func TestUpdateICalComponent_RefreshesDTSTAMP(t *testing.T) {
+	// Arrange
+	original := "BEGIN:VEVENT\r\n" +
+		"UID:uid-d@test\r\n" +
+		"DTSTAMP:20200101T000000Z\r\n" +
+		"SUMMARY:Old\r\n" +
+		"END:VEVENT\r\n"
+
+	// Act
+	result := UpdateICalComponent(original, "VEVENT", map[string]string{"SUMMARY": "New"})
+
+	// Assert
+	if strings.Contains(result, "DTSTAMP:20200101T000000Z") {
+		t.Error("expected DTSTAMP to be refreshed on update")
+	}
+	if !strings.Contains(result, "DTSTAMP:") {
+		t.Error("expected a DTSTAMP property to remain present")
+	}
+}
+
+func TestBuildVTimezone_BerlinTransitions(t *testing.T) {
+	// Arrange
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+
+	// Act
+	got := BuildVTimezone(berlin, 2026)
+
+	// Assert — EU rule: last Sunday in March / October
+	for _, want := range []string{
+		"TZID:Europe/Berlin",
+		"BEGIN:DAYLIGHT",
+		"DTSTART:20260329T020000",
+		"TZOFFSETFROM:+0100",
+		"TZOFFSETTO:+0200",
+		"RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU",
+		"BEGIN:STANDARD",
+		"DTSTART:20261025T030000",
+		"RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+}
+
+func TestBuildVTimezone_ZoneWithoutDST(t *testing.T) {
+	// Arrange
+	kolkata, _ := time.LoadLocation("Asia/Kolkata")
+
+	// Act
+	got := BuildVTimezone(kolkata, 2026)
+
+	// Assert
+	if strings.Contains(got, "DAYLIGHT") {
+		t.Errorf("expected no daylight block for a fixed-offset zone:\n%s", got)
+	}
+	if !strings.Contains(got, "TZOFFSETTO:+0530") {
+		t.Errorf("expected +0530 offset:\n%s", got)
+	}
+}
+
+func TestBuildVTimezone_UTCYieldsNothing(t *testing.T) {
+	// Act / Assert — a bare UTC value needs no VTIMEZONE
+	if got := BuildVTimezone(time.UTC, 2026); got != "" {
+		t.Errorf("expected empty output for UTC, got %q", got)
+	}
+}
+
+func TestFormatICalLocalIn_KeepsWallClock(t *testing.T) {
+	// Arrange
+	berlin, _ := time.LoadLocation("Europe/Berlin")
+
+	// Act
+	got := FormatICalLocalIn("2026-08-15T10:00:00", berlin)
+
+	// Assert — the local value is written verbatim, the zone comes from TZID
+	if got != "20260815T100000" {
+		t.Errorf("expected 20260815T100000, got %q", got)
+	}
+}
+
+func TestEnsureVTimezone_InsertsBeforeFirstComponent(t *testing.T) {
+	// Arrange — an object stored with plain UTC, now updated to use TZID
+	berlin, _ := time.LoadLocation("Europe/Berlin")
+	original := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\n" +
+		"BEGIN:VEVENT\r\nUID:uid-z@test\r\nDTSTART;TZID=Europe/Berlin:20260815T100000\r\nEND:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+
+	// Act
+	got := EnsureVTimezone(original, berlin, 2026)
+
+	// Assert
+	if strings.Index(got, "BEGIN:VTIMEZONE") > strings.Index(got, "BEGIN:VEVENT") {
+		t.Error("expected VTIMEZONE to precede the event component")
+	}
+	if !strings.Contains(got, "TZID:Europe/Berlin") {
+		t.Error("expected the timezone definition to be inserted")
+	}
+}
+
+func TestEnsureVTimezone_LeavesExistingDefinitionAlone(t *testing.T) {
+	// Arrange
+	berlin, _ := time.LoadLocation("Europe/Berlin")
+	original := "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nEND:VTIMEZONE\r\n" +
+		"BEGIN:VEVENT\r\nUID:uid-z2@test\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+
+	// Act
+	got := EnsureVTimezone(original, berlin, 2026)
+
+	// Assert
+	if strings.Count(got, "BEGIN:VTIMEZONE") != 1 {
+		t.Errorf("expected exactly one VTIMEZONE block, got:\n%s", got)
+	}
+}
