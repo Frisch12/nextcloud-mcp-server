@@ -132,9 +132,15 @@ func registerLoader(srv *server.MCPServer, sets *toolsets, reg *nextcloud.Regist
 		),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			sessionID, _ := ctx.Value(ctxKeySessionID).(string)
-			if sets.reveal(sessionID, name) {
-				// Only announce when the listing actually changed.
-				srv.SendNotificationToAllClients("notifications/tools/list_changed", nil)
+			revealed := sets.reveal(sessionID, name)
+			log.Printf("loader %s: session=%q revealed=%v", name, shortSession(sessionID), revealed)
+			if revealed {
+				// Only the session that loaded the toolset sees a different
+				// listing — telling every client would make other sessions
+				// re-fetch a list that did not change for them.
+				if err := srv.SendNotificationToSpecificClient(sessionID, "notifications/tools/list_changed", nil); err != nil {
+					log.Printf("loader %s: notify session=%q failed: %v", name, shortSession(sessionID), err)
+				}
 			}
 			return mcp.NewToolResultText(resultText), nil
 		},

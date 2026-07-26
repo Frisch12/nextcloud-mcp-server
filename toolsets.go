@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -26,6 +27,15 @@ import (
 // Registering globally removes that failure mode entirely: a tool call works
 // whether or not this process has seen the loader before, and calling a hidden
 // tool simply reveals its group.
+
+// shortSession trims a session ID for log output; the tail is enough to tell
+// two clients apart.
+func shortSession(id string) string {
+	if len(id) > 8 {
+		return "…" + id[len(id)-8:]
+	}
+	return id
+}
 
 // tolerantSessionIdManager issues real session IDs but never rejects one.
 //
@@ -123,6 +133,9 @@ func (t *toolsets) filter(ctx context.Context, tools []mcp.Tool) []mcp.Tool {
 		if !isDomainTool || t.isRevealed(sessionID, group) {
 			out = append(out, tool)
 		}
+	}
+	if method == string(mcp.MethodToolsList) {
+		log.Printf("tools/list: session=%q %d -> %d tools", shortSession(sessionID), len(tools), len(out))
 	}
 	return out
 }
