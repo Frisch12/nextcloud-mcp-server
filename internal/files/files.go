@@ -15,7 +15,14 @@ import (
 	"nextcloud-mcp-go/internal/nextcloud"
 )
 
-const webdavPath = "/remote.php/webdav"
+const (
+	webdavPath = "/remote.php/webdav"
+	// Nextcloud registers the SEARCH plugin on the /remote.php/dav/ endpoint
+	// only; issuing SEARCH against /remote.php/webdav answers HTTP 501
+	// ("no plugin willing to handle this SEARCH method"). Scope hrefs are then
+	// relative to the dav root, i.e. /files/{username}/....
+	davPath = "/remote.php/dav/"
+)
 
 type service struct {
 	reg *nextcloud.Registry
@@ -40,7 +47,7 @@ func (s *service) list(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallT
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	var items []map[string]any
+	items := []map[string]any{}
 	for i, r := range ms.Responses {
 		if i == 0 {
 			continue // Skip the directory itself
@@ -203,7 +210,7 @@ func (s *service) search(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 
-	scope := webdavPath + "/" + strings.TrimPrefix(req.GetString("scope", ""), "/")
+	scope := strings.TrimSuffix("/files/"+nc.Username()+"/"+strings.TrimPrefix(req.GetString("scope", ""), "/"), "/")
 	var conditions []string
 	if v := req.GetString("name_pattern", ""); v != "" {
 		conditions = append(conditions, dav.BuildSearchNameCondition(v))
@@ -229,7 +236,7 @@ func (s *service) search(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 	}
 
 	body := dav.BuildSearchBody(scope, where, limit)
-	data, status, err := nc.DoXML("SEARCH", webdavPath, body, nil)
+	data, status, err := nc.DoXML("SEARCH", davPath, body, nil)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
@@ -242,7 +249,7 @@ func (s *service) search(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 
-	var results []map[string]any
+	results := []map[string]any{}
 	for _, r := range ms.Responses {
 		prop := dav.ExtractPropOK(r)
 		if prop == nil {
@@ -371,8 +378,8 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithReadOnlyHintAnnotation(true),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
-				mcp.WithString("name_pattern", mcp.Description("File name pattern with %% wildcard (e.g., '%%report%%')")),
-				mcp.WithString("mime_type", mcp.Description("MIME type with %% wildcard (e.g., 'image/%%')")),
+				mcp.WithString("name_pattern", mcp.Description("File name pattern with % wildcard (e.g., '%report%')")),
+				mcp.WithString("mime_type", mcp.Description("MIME type with % wildcard (e.g., 'image/%')")),
 				mcp.WithBoolean("only_favorites", mcp.Description("Only return favorited files")),
 				mcp.WithString("scope", mcp.Description("Directory to search in (empty for all files)")),
 				mcp.WithString("limit", mcp.Description("Max results")),
