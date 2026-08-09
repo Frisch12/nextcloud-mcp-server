@@ -8,7 +8,7 @@ cd "$(dirname "$0")"  # writes its scratch files next to itself
   printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"desktop-sim","version":"1"}}}'
   printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
   sleep 6
-  printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nc_deck","arguments":{}}}'
+  printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
   sleep 4
   printf '%s\n' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nc_deck_list_boards","arguments":{}}}'
   sleep 4
@@ -21,17 +21,14 @@ cd "$(dirname "$0")"  # writes its scratch files next to itself
   # Same connection, same session: what a client does after a restart
   printf '%s\n' '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nc_deck_list_boards","arguments":{}}}'
   sleep 4
-  printf '%s\n' '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nc_deck","arguments":{}}}'
-  sleep 4
-  printf '%s\n' '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"nc_deck_list_boards","arguments":{}}}'
+  printf '%s\n' '{"jsonrpc":"2.0","id":5,"method":"tools/list"}'
   sleep 5
 } | npx -y mcp-remote http://127.0.0.1:21820/mcp > e2e_out.json 2> e2e_err.log
 
 python3 - <<'PY'
 import json
-labels = {1:"initialize", 2:"loader nc_deck (vor Neustart)", 3:"list_boards (vor Neustart)",
-          4:"list_boards (nach Neustart, ohne Reload)", 5:"loader nc_deck (nach Neustart)",
-          6:"list_boards (nach Reload)"}
+labels = {1:"initialize", 2:"tools/list (vor Neustart)", 3:"list_boards (vor Neustart)",
+          4:"list_boards (nach Neustart, ohne Reload)", 5:"tools/list (nach Neustart)"}
 for line in open('e2e_out.json'):
     line=line.strip()
     if not line: continue
@@ -41,6 +38,8 @@ for line in open('e2e_out.json'):
     if i not in labels: continue
     if 'error' in d:
         print(f"  {labels[i]:42s} -> FEHLER: {d['error'].get('message','')[:70]}")
+    elif 'tools' in (d.get('result') or {}):
+        print(f"  {labels[i]:42s} -> OK: {len(d['result']['tools'])} tools gelistet")
     else:
         txt = (d.get('result',{}).get('content') or [{}])[0].get('text','')
         first = txt.strip().splitlines()[0] if txt.strip() else json.dumps(d.get('result'))[:60]

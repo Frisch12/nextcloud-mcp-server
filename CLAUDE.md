@@ -68,7 +68,6 @@ Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck
 
 ## Next Steps
 
-- `scripts/restart-resilience-test.sh` still calls the removed `nc_deck` loader stub — needs an update
 - Extend unit tests beyond `internal/dav` and `internal/nextcloud`
 
 ## Known Issues
