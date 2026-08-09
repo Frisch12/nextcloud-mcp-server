@@ -107,14 +107,16 @@ Every tool accepts an optional `instance` parameter to target a specific Nextclo
 | Contacts | 6 | CardDAV |
 | Search | 3 | OCS Unified Search |
 
-### Lazy Tool Loading
+### Tool Registration
 
-Only 11 tools are visible when the server starts: the 4 config tools plus 7 domain loader stubs (one per domain).
-To access the tools for a domain, call the corresponding loader stub (e.g., `nc_notes`, `nc_deck`, `nc_files`).
-The loader registers the full set of domain tools into the current session and removes itself.
+All tools are registered globally and listed unconditionally — `tools/list` always returns the full set.
+There is no per-session state: any client can call any tool at any time, and a server restart never
+invalidates what a client knows about the toolset.
 
-This design requires a **stateful MCP connection** (`WithStateful(true)` on the server side).
-Configure your MCP client to use a persistent session so tool registrations survive across calls.
+An earlier design hid each domain's tools behind per-session loader stubs to keep the initial list short.
+It was removed because MCP clients do not reliably keep a stable session — Claude's clients initialize a
+fresh session per poll or turn, and each fresh session fell back to the short list, making loaded tools
+appear to vanish. Clients that need a small tool surface defer tools on their side (e.g. tool search).
 
 See [docs/features.md](docs/features.md) for a complete tool reference with parameters, internals, and app requirements.
 
@@ -133,8 +135,8 @@ See [docs/dev/architecture.md](docs/dev/architecture.md) for the system design a
 
 | Component | Version |
 |-----------|---------|
-| Go | 1.24 |
-| mcp-go | v0.46.0 |
+| Go | 1.26 |
+| mcp-go | v0.55.1 |
 | Docker base | scratch |
 
 ## License

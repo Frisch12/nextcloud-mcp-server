@@ -9,9 +9,8 @@ Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck
 - `internal/nextcloud/` — client, config, registry (infrastructure).
 - `internal/dav/` — WebDAV/CalDAV/CardDAV XML, iCal, vCard helpers.
 - `internal/{calendar,files,contacts,notes,deck,talk,search}/` — one package per domain.
-- Lazy tool loading: all domain tools are registered globally, but a `ToolFilter` hides them from `tools/list` until their loader ran in that session. Calling a hidden tool is allowed and reveals its group.
+- All tools are registered globally and always listed — no per-session tool state of any kind. Per-session lazy loading (loader stubs + `ToolFilter`) was removed: Claude's clients initialize a fresh MCP session per poll/turn, so per-session visibility made loaded tools appear to vanish (see API Gotchas).
 - Tools must NOT be scoped via `AddSessionTools`: session state lives in memory and mcp-go's HTTP transport only accepts its own unexported session type, so a session cannot be restored after a restart. Clients then hang permanently (see API Gotchas).
-- `withRPCContext` records the JSON-RPC method and session ID before the transport drains the request body — the tool filter needs both, and the transport's own context hook runs too late.
 - Build: `go build -ldflags="-s -w" -o nextcloud-mcp .`
 - Docker: multi-stage build with `golang:1.26-alpine` builder and `scratch` runtime.
 - The compiled binary `nextcloud-mcp` is gitignored — never commit it.
@@ -28,9 +27,9 @@ Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck
 ## Current State
 
 - All tool groups implemented across 9 internal packages
-- Lazy tool loading: ~10 tools at startup, domains loaded on demand per session
+- All 76 tools registered globally and always listed (lazy loading removed 2026-08-09)
 - Stateful HTTP MCP server on port 8080
-- Documentation exists but needs update for new structure
+- Documentation updated for global tool registration
 
 ## API Gotchas (verified against Nextcloud 33.0.5)
 
@@ -51,21 +50,25 @@ Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck
 - **CalDAV `calendar-query` does not expand recurrences by default** — add
   `<cal:expand>` or a weekly series arrives as its master component with a DTSTART far in
   the past.
-- **Loader stub names must not collide with loaded tool names** — the loader and the
-  tools it unlocks share one global namespace. Hence `nc_search_query` rather than
-  `nc_search`.
+- **Claude's clients do not keep a stable MCP session.** The server log shows a fresh
+  session ID on nearly every `tools/list` poll, plus parallel sessions from one client.
+  Any server-side per-session state (like lazy tool visibility) silently resets between
+  turns — the client then reports "tool not found" for tools it saw earlier. Never tie
+  tool visibility or other behavior to a session ID.
 - **A restart must not break connected clients.** Sessions live in memory, so their IDs
   become unknown after a restart. The default session manager answers those with HTTP 404
   "Invalid session ID"; mcp-remote never re-initializes and Claude Desktop keeps the dead
   proxy process across app restarts, so the connection stays broken until that process is
-  killed. `StatelessGeneratingSessionIdManager` validates only the ID format, and global
-  tool registration means a client's calls keep working across a restart.
+  killed. `tolerantSessionIdManager` (session.go) accepts every ID, and global tool
+  registration means a client's calls keep working across a restart.
+- The unified search tool stays `nc_search_query` (not `nc_search`) — the short name
+  belonged to the removed loader stub; keeping the name spares clients a rename.
 - The runtime image is `FROM scratch`: `time/tzdata` must stay imported in `main.go` or
   `time.LoadLocation` fails.
 
 ## Next Steps
 
-- Update docs to reflect restructured project and lazy loading
+- `scripts/restart-resilience-test.sh` still calls the removed `nc_deck` loader stub — needs an update
 - Extend unit tests beyond `internal/dav` and `internal/nextcloud`
 
 ## Known Issues

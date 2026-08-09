@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 
 	// The runtime image is built FROM scratch and carries no zoneinfo database,
 	// so the timezone data has to be embedded for time.LoadLocation to work.
@@ -29,8 +28,6 @@ import (
 
 const serverInstructions = `Nextcloud MCP server: exposes Nextcloud apps (Notes, Deck, Talk, Calendar+Tasks, Files, Contacts, unified Search) as MCP tools.
 
-TOOL LOADING: To keep the initial tool list small, each app's tools are hidden behind a loader tool (nc_notes, nc_deck, nc_talk, nc_calendar, nc_files, nc_contacts, nc_search). Call the loader once per session; its result lists the tools it unlocked, and they become callable immediately (announced via tools/list_changed). Do not guess tool names — read them from the loader description or result.
-
 INSTANCES: Multiple Nextcloud instances can be configured (see nc_config_list_instances). Every domain tool accepts an optional 'instance' parameter; when omitted, the default instance is used — normally you never need to set it.
 
 CONVENTIONS:
@@ -39,7 +36,8 @@ CONVENTIONS:
 - Deck: hierarchy is board > stack > card. Discover IDs via nc_deck_list_boards, then nc_deck_list_stacks, then nc_deck_list_cards.
 - Talk: 'token' identifies a conversation; get it from nc_talk_list_conversations.
 - Files: paths are relative to the user's files root, e.g. 'Documents/report.md'.
-- Contacts: 'addressbook' is the URI slug from nc_contacts_list_addressbooks (usually 'contacts').`
+- Contacts: 'addressbook' is the URI slug from nc_contacts_list_addressbooks (usually 'contacts').
+- Search: the unified search tool is nc_search_query.`
 
 func main() {
 	port := 8080
@@ -63,21 +61,25 @@ func main() {
 
 	reg := nextcloud.NewRegistry(configPath, cfg)
 
-	sets := newToolsets()
+	// Every tool is registered and listed unconditionally. The previous design
+	// hid domain tools behind per-session loader stubs, but Claude's clients do
+	// not keep a stable MCP session: each poll or turn may initialize a fresh
+	// session, whose listing then reverted to the short list — the client
+	// concluded the loaded tools had vanished. Clients that need a small tool
+	// surface defer tools themselves these days (e.g. via tool search).
 	srv := server.NewMCPServer("nextcloud", "1.0.0",
-		server.WithToolCapabilities(true),
+		server.WithToolCapabilities(false),
 		server.WithInstructions(serverInstructions),
-		server.WithToolFilter(sets.filter),
 	)
 
 	registerConfigTools(srv, reg)
-	registerLoader(srv, sets, reg, "nc_notes", "Nextcloud Notes: create, read, update, append, delete, and search markdown notes.", notes.Tools)
-	registerLoader(srv, sets, reg, "nc_deck", "Nextcloud Deck (kanban): boards, stacks, cards, labels, user assignments.", deck.Tools)
-	registerLoader(srv, sets, reg, "nc_talk", "Nextcloud Talk (chat): list/create conversations, send/read/delete messages, manage participants.", talk.Tools)
-	registerLoader(srv, sets, reg, "nc_search", "Nextcloud unified search: query one or all search providers (files, notes, deck, calendar, contacts, ...).", search.Tools)
-	registerLoader(srv, sets, reg, "nc_calendar", "Nextcloud Calendar & Tasks (CalDAV): calendars, events, tasks (VTODO), availability lookup, bulk event ops.", calendar.Tools)
-	registerLoader(srv, sets, reg, "nc_files", "Nextcloud Files (WebDAV): list, read, write, mkdir, delete, move, copy, and search files.", files.Tools)
-	registerLoader(srv, sets, reg, "nc_contacts", "Nextcloud Contacts (CardDAV): address books and contact CRUD.", contacts.Tools)
+	srv.AddTools(notes.Tools(reg)...)
+	srv.AddTools(deck.Tools(reg)...)
+	srv.AddTools(talk.Tools(reg)...)
+	srv.AddTools(search.Tools(reg)...)
+	srv.AddTools(calendar.Tools(reg)...)
+	srv.AddTools(files.Tools(reg)...)
+	srv.AddTools(contacts.Tools(reg)...)
 
 	mcpHTTP := server.NewStreamableHTTPServer(srv,
 		server.WithEndpointPath("/mcp"),
@@ -88,11 +90,10 @@ func main() {
 		// Desktop recovers from that — the connection stays dead until the
 		// proxy process itself is restarted.
 		server.WithSessionIdManager(&tolerantSessionIdManager{}),
-		server.WithHTTPContextFunc(httpContext),
 	)
 
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", withRPCContext(mcpHTTP))
+	mux.Handle("/mcp", mcpHTTP)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
@@ -102,49 +103,6 @@ func main() {
 	log.Printf("Nextcloud MCP server listening on http://%s", addr)
 	log.Printf("  MCP endpoint: POST http://%s/mcp", addr)
 	log.Fatal(http.ListenAndServe(addr, mux))
-}
-
-func registerLoader(srv *server.MCPServer, sets *toolsets, reg *nextcloud.Registry, name, summary string, tools func(*nextcloud.Registry) []server.ServerTool) {
-	// Tool definitions are static; build them once so the loader can enumerate
-	// what it unlocks in its description and result.
-	toolset := tools(reg)
-	names := make([]string, len(toolset))
-	lines := make([]string, len(toolset))
-	for i, t := range toolset {
-		names[i] = t.Tool.Name
-		lines[i] = fmt.Sprintf("- %s: %s", t.Tool.Name, t.Tool.Description)
-	}
-	desc := fmt.Sprintf("%s Call this once per session to load the toolset: %s. The loaded tools appear via tools/list_changed.",
-		summary, strings.Join(names, ", "))
-	resultText := fmt.Sprintf("%d %s tools loaded:\n%s", len(toolset), name, strings.Join(lines, "\n"))
-
-	sets.register(name, toolset)
-	for _, tool := range toolset {
-		srv.AddTool(tool.Tool, tool.Handler)
-	}
-
-	srv.AddTool(
-		mcp.NewTool(name,
-			mcp.WithDescription(desc),
-			mcp.WithReadOnlyHintAnnotation(false),
-			mcp.WithDestructiveHintAnnotation(false),
-			mcp.WithOpenWorldHintAnnotation(false),
-		),
-		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			sessionID, _ := ctx.Value(ctxKeySessionID).(string)
-			revealed := sets.reveal(sessionID, name)
-			log.Printf("loader %s: session=%q revealed=%v", name, shortSession(sessionID), revealed)
-			if revealed {
-				// Only the session that loaded the toolset sees a different
-				// listing — telling every client would make other sessions
-				// re-fetch a list that did not change for them.
-				if err := srv.SendNotificationToSpecificClient(sessionID, "notifications/tools/list_changed", nil); err != nil {
-					log.Printf("loader %s: notify session=%q failed: %v", name, shortSession(sessionID), err)
-				}
-			}
-			return mcp.NewToolResultText(resultText), nil
-		},
-	)
 }
 
 func registerConfigTools(srv *server.MCPServer, reg *nextcloud.Registry) {

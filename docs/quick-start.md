@@ -79,8 +79,8 @@ Call the `nc_notes_list` tool (or any list tool).
 Add the server to your MCP client configuration.
 The MCP endpoint is `POST http://localhost:8080/mcp` using the Streamable HTTP transport.
 
-The server uses `WithStateful(true)`, which means tool registrations are scoped to a session.
-Your MCP client must maintain a persistent connection (not reconnect on every request) so that domain tools loaded by a loader stub remain available for subsequent calls.
+All tools are registered globally and always listed — clients may reconnect or re-initialize at any time
+without losing access to any tool.
 
 Example for Claude Code (`.mcp.json`):
 

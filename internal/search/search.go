@@ -113,9 +113,9 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 			Handler: s.listProviders,
 		},
 		{
-			// Must not be called "nc_search": that is the loader stub's name,
-			// and the loader unregisters its own name after loading — which
-			// would delete this tool right after adding it.
+			// Named "nc_search_query" rather than "nc_search" for backward
+			// compatibility: the short name belonged to the removed loader
+			// stub, and clients already know this one.
 			Tool: mcp.NewTool("nc_search_query",
 				mcp.WithDescription("Search a specific provider (e.g. files, notes, deck, calendar_event, contacts)"),
 				mcp.WithReadOnlyHintAnnotation(true),

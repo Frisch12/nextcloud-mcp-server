@@ -15,7 +15,7 @@ The Nextcloud MCP server is a stateful HTTP service that translates MCP tool cal
 It acts as a protocol bridge: MCP clients (AI assistants) call tools via Streamable HTTP, and the server maps each tool to the appropriate Nextcloud API (REST, OCS, WebDAV, CalDAV, or CardDAV).
 
 The server supports multiple Nextcloud instances simultaneously, with a named configuration system and a thread-safe client registry.
-Domain tools are registered globally but filtered per session — only loader stubs are visible at startup; a loader call reveals its domain's tools for that session.
+All tools are registered globally and listed unconditionally — there is no per-session tool state.
 
 ## Components
 
@@ -24,7 +24,7 @@ Domain tools are registered globally but filtered per session — only loader st
 - Parses `--port` CLI argument.
 - Loads config from disk via `LoadConfig`.
 - Creates the `Registry` (client pool).
-- Registers the 4 config tools and 7 domain loader stubs on the `MCPServer`.
+- Registers the 4 config tools and all domain toolsets on the `MCPServer`.
 - Starts the stateful HTTP server (`WithStateful(true)`) with the MCP endpoint (`/mcp`) and health check (`/health`).
 
 ### internal/nextcloud/config.go — Configuration
@@ -107,40 +107,10 @@ domain package
 MCP Client (receives tool result)
 ```
 
-### Lazy Tool Loading Flow
-
-```
-Startup: every domain tool is registered globally (srv.AddTool)
-         and recorded in `toolsets` as belonging to its loader's group
-  |
-  v
-tools/list  -> ToolFilter hides tools of groups not yet revealed
-               in this session
-  |
-  v
-MCP Client calls loader stub (e.g., nc_notes)
-  |
-  | 1. Read session ID from the request context (withRPCContext)
-  | 2. toolsets.reveal(sessionID, "nc_notes")
-  | 3. Notify clients via tools/list_changed
-  v
-Domain tools now listed for this session
-
-tools/call of a hidden tool -> allowed, and reveals its group.
-                               This is what makes a client survive a
-                               restart of this server.
-```
-
-The loader stubs are self-describing: `registerLoader` builds each domain's
-toolset once at startup and derives from it both the stub's description (which
-enumerates the tool names it unlocks) and the call result (a `name: description`
-list of the loaded tools). This keeps the LLM client from guessing tool names —
-it sees the full inventory before and immediately after loading.
-
-Additionally the server sends usage documentation to every client via the MCP
+The server sends usage documentation to every client via the MCP
 `instructions` field in the initialize response (`server.WithInstructions` in
-`main.go`): the lazy-loading contract, instance selection, and cross-domain
-conventions (etag workflow, date formats, URL slugs, ID discovery chains).
+`main.go`): instance selection and cross-domain conventions (etag workflow,
+date formats, URL slugs, ID discovery chains).
 
 ### Config Modification Flow
 
@@ -212,14 +182,10 @@ Infrastructure code (client, config, registry) is in `internal/nextcloud/`.
 Protocol helpers (iCal, vCard, WebDAV XML) are in `internal/dav/`.
 This prevents accidental imports and enforces clear boundaries.
 
-### Lazy Tool Loading Without Session-Scoped Tools
+### Global Tool Registration, No Per-Session State
 
-All tools are registered globally at startup, but `tools/list` only advertises 11 of them
-until a loader runs: 4 config tools and 7 loader stubs. A `ToolFilter` (see `toolsets.go`)
-decides visibility per session; a loader call marks its group as revealed.
-
-Visibility is per session, so a second client still starts with the short list. The tools
-themselves are global, which is deliberate:
+All tools are registered globally at startup and `tools/list` always returns the full
+set. This is deliberate:
 
 - mcp-go keeps session state in memory, so a restart of this server invalidates every
   session ID its clients hold.
@@ -228,11 +194,14 @@ themselves are global, which is deliberate:
 - mcp-remote never re-initializes on its own, and Claude Desktop keeps the proxy process
   alive across app restarts. With session-scoped tools the connection stayed broken until
   that process was killed manually.
+- MCP clients do not reliably keep a stable session either: Claude's clients initialize a
+  fresh session per poll or turn. An earlier design that revealed each domain's tools
+  per session after a loader call broke exactly here — every fresh session reverted to
+  the short list, so loaded tools appeared to vanish from the client's registry.
 
-Because the tools are global, a call always reaches its handler; the filter merely reveals
-the group so later listings match. Combined with
-`StatelessGeneratingSessionIdManager` — which validates only the format of a session ID
-instead of its existence — a connected client keeps working across a restart of this
+Because the tools are global, a call always reaches its handler. Combined with the
+tolerant session ID manager (see `session.go`) — which accepts any session ID instead of
+validating its existence — a connected client keeps working across a restart of this
 server without any action on the client side.
 
 ### Tool Annotations
@@ -247,7 +216,7 @@ Every tool carries MCP hint annotations to signal intent to clients:
 Each domain package defines a private `service` struct holding a `*nextcloud.Registry`.
 Tool handler functions are methods on this struct (`func (s *service) list(...)`).
 The exported `Tools` function instantiates one `service` per call and returns the full `[]server.ServerTool` slice.
-This keeps handler state isolated to a single `service` instance per session load.
+`Tools` is called once per domain at startup, so one `service` instance lives for the server's lifetime.
 
 ### In-Place iCal/vCard Editing
 

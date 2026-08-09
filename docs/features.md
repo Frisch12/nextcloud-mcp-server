@@ -3,10 +3,8 @@
 Complete reference for all MCP tools exposed by the Nextcloud MCP server.
 Each tool is documented with parameters, behavior, required Nextcloud apps, and permissions.
 
-> **Lazy tool loading:** Only 11 tools are visible at connection time — 4 config tools and 7 domain loader stubs.
-> To access the tools for a domain, call the corresponding loader stub first (e.g., call `nc_notes` to load Notes tools, `nc_deck` to load Deck tools).
-> The loader registers the full domain tool set into your session and removes itself.
-> A persistent (stateful) MCP session is required.
+> All tools are visible at connection time — `tools/list` always returns the full set.
+> No loader call and no persistent session is required.
 
 ## Table of Contents
 
@@ -651,7 +649,7 @@ List available search providers on the Nextcloud instance.
 
 Search a specific provider.
 
-> The tool is named `nc_search_query`, not `nc_search` -- the latter is the loader stub that unlocks this toolset.
+> The tool is named `nc_search_query`, not `nc_search` -- the shorter name was historically taken by a loader stub and is kept for client compatibility.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|

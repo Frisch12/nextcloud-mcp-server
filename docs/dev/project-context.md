@@ -29,7 +29,7 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 ### One Package Per Domain
 
 - **What:** Each Nextcloud feature lives in its own package under `internal/` (e.g., `internal/notes/`, `internal/deck/`). Each package exports a single `Tools(*nextcloud.Registry) []server.ServerTool` function.
-- **Why:** Clear ownership, easy navigation. Adding a new domain means adding a new package and one `registerLoader` call in `main.go`.
+- **Why:** Clear ownership, easy navigation. Adding a new domain means adding a new package and one `srv.AddTools` call in `main.go`.
 - **Example:** `internal/notes/notes.go` exports `notes.Tools`, `internal/deck/deck.go` exports `deck.Tools`.
 
 ### Service Struct Pattern
@@ -46,11 +46,11 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
   }
   ```
 
-### Lazy Tool Loading
+### Global Tool Registration
 
-- **What:** Every tool is registered globally at startup, but `tools/list` advertises only 11 of them: 4 config tools and 7 loader stubs (`nc_notes`, `nc_deck`, etc.). A `ToolFilter` in `toolsets.go` hides a domain's tools until its loader ran in that session.
-- **Why:** Keeps the advertised tool list concise. MCP clients that enumerate all available tools at connection time see only the loaders, not 70+ tools they may never need.
-- **Note:** Visibility is per session, the registration is not. Calling a hidden tool is allowed and reveals its group — that is what lets a client survive a restart of this server. Do not switch this back to `AddSessionTools` (see "A Server Restart Must Not Strand Connected Clients").
+- **What:** Every tool is registered globally at startup and `tools/list` always returns the full set. There is no per-session tool state.
+- **Why:** MCP clients do not reliably keep a stable session — Claude's clients initialize a fresh session per poll or turn. Two earlier designs failed on this: session-scoped tools (`AddSessionTools`) broke across server restarts, and per-session lazy loading behind loader stubs broke because every fresh client session reverted to the short list, making loaded tools appear to vanish. Clients that need a small tool surface defer tools on their side (e.g. tool search).
+- **Note:** Do not reintroduce session-dependent tool visibility in any form (see "A Server Restart Must Not Strand Connected Clients").
 
 ### Registry Pattern for Multi-Instance
 
@@ -85,7 +85,6 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 | Instance | A named Nextcloud server configuration (host + credentials) | Not a running process — it is a config entry |
 | Registry | Thread-safe map of instance name to HTTP client | Not a service registry — it is an in-memory client pool |
 | Tool | An MCP tool — a function callable by AI assistants | Not a CLI command |
-| Loader Tool | A stub tool (e.g., `nc_notes`) that makes a domain's tool set visible in `tools/list` for the current session | Not a tool that does Nextcloud work, and not a registration step — the tools exist all along, the loader only reveals them |
 | OCS | Nextcloud's "Open Collaboration Services" API envelope | Not a separate protocol — it is a JSON wrapper over HTTP |
 | CalDAV | Calendar protocol (WebDAV extension for iCalendar) | Not a REST API — uses PROPFIND/REPORT/PUT methods |
 | CardDAV | Contacts protocol (WebDAV extension for vCard) | Not a REST API — uses PROPFIND/PUT/MKCOL methods |
@@ -175,17 +174,16 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 
 ### A Server Restart Must Not Strand Connected Clients
 
-- **Where:** `main.go` (`StatelessGeneratingSessionIdManager`), `toolsets.go`
-- **What it looks like:** Domain tools are registered globally and merely filtered out of `tools/list`, instead of being attached to a session with `AddSessionTools`.
+- **Where:** `main.go`, `session.go` (`tolerantSessionIdManager`)
+- **What it looks like:** Domain tools are registered globally, instead of being attached to a session with `AddSessionTools`.
 - **Why it exists:** Session state lives in this process's memory. After a restart every client still sends the session ID it was given, and the default session manager answers those with HTTP 404 `Invalid session ID`. mcp-remote never re-initializes on its own, and Claude Desktop keeps that proxy process alive across app restarts — so the connection stays dead until the process is killed by hand. Attaching tools to a restored session does not help either: mcp-go's HTTP transport only accepts its own unexported session type, so `AddSessionTools` answers `session not found`.
 - **What to do:** Do not reintroduce `AddSessionTools`. Verify changes to this area with `scripts/restart-resilience-test.sh`, which drives a real mcp-remote proxy through a container restart and checks that a tool call still succeeds without any reload.
 
-### Loader Stub Names Must Not Collide With Loaded Tools
+### The Unified Search Tool Is Named nc_search_query
 
-- **Where:** `main.go`, `registerLoader`; `internal/search/search.go`
+- **Where:** `internal/search/search.go`
 - **What it looks like:** The provider search tool is called `nc_search_query`, not `nc_search`.
-- **Why it exists:** The loader unregisters its own name after loading the toolset. A loaded tool with the same name is deleted right after it was added — the tool is silently unreachable for the whole session.
-- **What to do:** `registerLoader` now keeps the stub when a name collides. Do not name a domain tool exactly like its loader.
+- **Why it exists:** The shorter name was historically taken by the `nc_search` loader stub of the removed lazy-loading design. The name is kept so existing clients and prompts keep working.
 
 ## External Dependencies and Systems
 
@@ -216,4 +214,4 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 
 - **Do not:** Cache API responses, store session tokens, or maintain request context between tool invocations.
 - **Because:** Each tool call is independent. Caching would introduce consistency issues with multi-client scenarios.
-- **Instead:** Each tool call makes fresh API requests. The only persistent state is the instance configuration and the per-session tool registrations managed by mcp-go.
+- **Instead:** Each tool call makes fresh API requests. The only persistent state is the instance configuration.
