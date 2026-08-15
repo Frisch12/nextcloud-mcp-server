@@ -61,14 +61,19 @@ Handlers are methods on an unexported `service` struct, keeping the public API m
 
 | Package path | Domain | Nextcloud API | Tool count |
 |---|---|---|---|
-| `internal/notes/notes.go` | Notes | REST `/apps/notes/api/v1/notes` | 8 |
-| `internal/deck/deck.go` | Deck | REST `/apps/deck/api/v1.0` | 25 |
+| `internal/notes/` | Notes | REST `/apps/notes/api/v1/notes` | 9 |
+| `internal/deck/` | Deck | REST `/apps/deck/api/v1.0` | 29 |
 | `internal/talk/talk.go` | Talk | OCS `/ocs/v2.php/apps/spreed/api/v4` | 8 |
 | `internal/search/search.go` | Search | OCS `/ocs/v2.php/search/providers` | 3 |
 | `internal/calendar/events.go` | Calendar | CalDAV `/remote.php/dav/calendars/{user}` | 10 |
-| `internal/calendar/tasks.go` | Tasks | CalDAV `/remote.php/dav/calendars/{user}` (VTODO) | 4 |
-| `internal/files/files.go` | Files | WebDAV `/remote.php/webdav` | 8 |
+| `internal/calendar/tasks.go` | Tasks | CalDAV `/remote.php/dav/calendars/{user}` (VTODO) | 5 |
+| `internal/files/` | Files | WebDAV `/remote.php/webdav` + OCS Sharing API | 10 |
 | `internal/contacts/contacts.go` | Contacts | CardDAV `/remote.php/dav/addressbooks/users/{user}` | 6 |
+
+Domains whose tool set outgrew one file split it by concern: the bulk handlers live in each
+package's `bulk.go`, Deck's card comments and attachments in `comments.go` / `attachments.go`,
+the Files sharing API in `shares.go`. All of them are still exported through the package's single
+`Tools()` function.
 
 ### Protocol Helpers
 
@@ -77,6 +82,7 @@ Handlers are methods on an unexported `service` struct, keeping the public API m
 | `internal/dav/xml.go` | WebDAV/CalDAV/CardDAV XML request builders (`PROPFIND`, `REPORT`, `MKCALENDAR`, `SEARCH`, `MKCOL`) and response parser (`Multistatus` XML deserialization) |
 | `internal/dav/ical.go` | iCalendar (RFC 5545) builder for `VEVENT`/`VTODO`, parser with line unfolding, property updater for in-place edits |
 | `internal/dav/vcard.go` | vCard 4.0 builder and parser with line unfolding, property updater for in-place edits |
+| `internal/bulk/bulk.go` | List arguments (JSON array or comma-separated string, capped at 100), path-safety checks for IDs that land in a request path, and the per-item report the bulk tools return |
 
 ## Data Flow
 

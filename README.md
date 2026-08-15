@@ -92,18 +92,18 @@ The container stores config at `/data/config.json`. Mount a host directory to pe
 
 ## MCP Tools
 
-The server exposes 80 tools across 9 domains.
+The server exposes 84 tools across 9 domains.
 Every tool accepts an optional `instance` parameter to target a specific Nextcloud instance (defaults to the configured default).
 
 | Domain | Tools | Nextcloud API |
 |--------|-------|---------------|
 | Config | 4 | Local config file |
-| Notes | 8 | Notes REST API |
-| Deck | 28 | Deck REST API + OCS (comments) |
+| Notes | 9 | Notes REST API |
+| Deck | 29 | Deck REST API + OCS (comments) |
 | Talk | 8 | OCS Spreed API v4 |
 | Calendar | 10 | CalDAV |
-| Tasks | 4 | CalDAV (VTODO) |
-| Files | 9 | WebDAV + OCS Sharing API |
+| Tasks | 5 | CalDAV (VTODO) |
+| Files | 10 | WebDAV + OCS Sharing API |
 | Contacts | 6 | CardDAV |
 | Search | 3 | OCS Unified Search |
 
@@ -117,6 +117,14 @@ An earlier design hid each domain's tools behind per-session loader stubs to kee
 It was removed because MCP clients do not reliably keep a stable session — Claude's clients initialize a
 fresh session per poll or turn, and each fresh session fell back to the short list, making loaded tools
 appear to vanish. Clients that need a small tool surface defer tools on their side (e.g. tool search).
+
+### Bulk Tools
+
+Acting on twenty items costs twenty tool calls, which is twenty round trips and twenty turns' worth of
+tokens for what is a for-loop on the server. Four tools take a list instead — `nc_deck_bulk_cards`,
+`nc_tasks_bulk`, `nc_notes_bulk`, `nc_files_bulk` — plus the filter-based `nc_calendar_bulk_operations`
+for events. They are best effort: an item that fails does not stop the rest, and the result names the
+ones that failed so only those need a retry. At most 100 items per call.
 
 See [docs/features.md](docs/features.md) for a complete tool reference with parameters, internals, and app requirements.
 

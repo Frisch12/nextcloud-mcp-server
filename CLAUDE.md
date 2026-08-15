@@ -8,6 +8,7 @@ Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck
 - `main.go` stays at root (single binary, no `cmd/`).
 - `internal/nextcloud/` — client, config, registry (infrastructure).
 - `internal/dav/` — WebDAV/CalDAV/CardDAV XML, iCal, vCard helpers.
+- `internal/bulk/` — list arguments, path-safety checks and the per-item report the bulk tools share.
 - `internal/{calendar,files,contacts,notes,deck,talk,search}/` — one package per domain.
 - All tools are registered globally and always listed — no per-session tool state of any kind. Per-session lazy loading (loader stubs + `ToolFilter`) was removed: Claude's clients initialize a fresh MCP session per poll/turn, so per-session visibility made loaded tools appear to vanish (see API Gotchas).
 - Tools must NOT be scoped via `AddSessionTools`: session state lives in memory and mcp-go's HTTP transport only accepts its own unexported session type, so a session cannot be restored after a restart. Clients then hang permanently (see API Gotchas).
@@ -26,12 +27,17 @@ Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck
 
 ## Current State
 
-- All tool groups implemented across 9 internal packages
-- All 80 tools registered globally and always listed (lazy loading removed 2026-08-09)
+- All tool groups implemented across 10 internal packages
+- All 84 tools registered globally and always listed (lazy loading removed 2026-08-09)
 - Stateful HTTP MCP server on port 8080
 - CRUD tool groups are bundled behind an `action` parameter (`nc_deck_card_comments`,
   `nc_deck_card_attachments`, `nc_files_shares`) — every tool definition costs context in
   every client's `tools/list`, so four actions share one tool instead of four
+- Bulk tools follow the same shape (`nc_deck_bulk_cards`, `nc_tasks_bulk`, `nc_notes_bulk`,
+  `nc_files_bulk`): one `action`, one ID list, a server-side loop. `internal/bulk` holds the
+  shared list parsing, the path-safety checks and the per-item report. Best effort — a failing
+  item is reported, not fatal — and at most 100 items per call. The domain handlers call the
+  same core functions as the single-item tools, so behaviour cannot drift apart
 - `e2e/` holds a build-tagged live test suite (`go test -tags e2e ./e2e/`) that drives the
   real tool handlers against the configured instance
 
@@ -60,6 +66,10 @@ Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck
   answers a missing one with an empty HTTP 400.
 - **Deck card comments live on OCS routes**, not under `/api/v1.0`:
   `/ocs/v2.php/apps/deck/api/v1.0/cards/{cardId}/comments`.
+- **Calendar deletion is a soft delete too.** The calendar leaves the listing but stays in
+  Nextcloud's calendar trash, and its URI stays taken: `MKCALENDAR` on the same name answers
+  HTTP 405. Tests that create a calendar have to use a fresh name per run (`e2e` appends a
+  timestamp); purging the trash is not exposed by these tools.
 - **Deck board deletion is a soft delete** — `deletedAt` is set, the board stays in the
   API listing but answers 403 on access. Filter it out; permanent removal is not exposed
   via the API.

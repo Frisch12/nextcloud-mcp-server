@@ -72,7 +72,7 @@ Set the default Nextcloud instance.
 
 ---
 
-## Notes (8 tools)
+## Notes (9 tools)
 
 **Required app:** [Notes](https://apps.nextcloud.com/apps/notes)
 **Required permissions:** Read/write access to notes for the configured user.
@@ -178,9 +178,25 @@ Get a specific attachment from a note.
 
 **Under the hood:** Fetches the note to determine its category (needed for the attachment path), then downloads via `GET /remote.php/webdav/Notes/{category}/.attachments.{note_id}/{filename}`. Returns the file size (content is not passed through as MCP text).
 
+### nc_notes_bulk
+
+Update or delete many notes in a single call.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | string | Yes | `update` or `delete` |
+| `note_ids` | array\|string | Yes | Note IDs; an array or a comma-separated string. At most 100 per call |
+| `category` | string | For update | New category for every note; an empty string moves them back to uncategorised |
+| `favorite` | boolean | For update | Set or clear the favourite flag on every note |
+| `instance` | string | No | Nextcloud instance name |
+
+`title` and `content` are deliberately not offered: writing the same body into every note is not a bulk edit.
+
+**Under the hood:** Loops over the IDs. `delete` issues `DELETE /apps/notes/api/v1/notes/{id}`; `update` fetches each note first to read its current etag and sends it back as `If-Match`, so a note that was changed in the meantime is reported instead of silently overwritten. Best effort: a note that fails does not stop the rest. Returns `update: 8 of 10 notes` plus one line per failure.
+
 ---
 
-## Deck (28 tools)
+## Deck (29 tools)
 
 **Required app:** [Deck](https://apps.nextcloud.com/apps/deck)
 **Required permissions:** Board member or owner permissions (varies per operation).
@@ -577,6 +593,31 @@ Remove a user assignment from a card.
 
 **Under the hood:** `PUT .../cards/{card_id}/unassignUser` with `userId` body.
 
+### Bulk
+
+#### nc_deck_bulk_cards
+
+Run one action over many cards in a single call — the server loops over the IDs instead of the client sending one request per card.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | string | Yes | `done`, `undone`, `archive`, `unarchive`, `delete`, `move`, `update`, `assign_label`, `remove_label`, `assign_user`, `unassign_user` |
+| `card_ids` | array\|string | Yes | Card IDs; an array or a comma-separated string. At most 100 per call |
+| `board_id` | string | Except done/undone | Board ID |
+| `stack_id` | string | Except done/undone | Stack the cards currently live in |
+| `target_stack_id` | string | For move | Target stack |
+| `order` | string | No | Position of the first card in the target stack (move, default 0); the others follow it |
+| `description` | string | For update | New description |
+| `duedate` | string | For update | New due date (ISO-8601) |
+| `startdate` | string | For update | New start date (ISO-8601) |
+| `label_id` | string | For assign_label/remove_label | Label ID |
+| `user_id` | string | For assign_user/unassign_user | User ID |
+| `instance` | string | No | Nextcloud instance name |
+
+`title` is not offered for `update`: giving every card the same title is not a bulk edit.
+
+**Under the hood:** Everything the action needs beyond the card ID is validated before the first request, so a missing `board_id` fails the call once instead of once per card. `done`/`undone` go through Deck's internal routes (`PUT /index.php/apps/deck/cards/{id}/done|undone`), which take the card ID alone — the other actions use the REST routes, which carry board and stack in the path, and `update` runs the same fetch-merge-put as `nc_deck_update_card`. Best effort: a card that fails does not stop the rest. Returns `done: 18 of 20 cards` plus one line per failure.
+
 ---
 
 ## Talk
@@ -966,9 +1007,29 @@ Delete a task.
 
 **Under the hood:** `DELETE /remote.php/dav/calendars/{username}/{calendar}/{uid}.ics`.
 
+### nc_tasks_bulk
+
+Update or delete many tasks in a single call.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | string | Yes | `update` or `delete` |
+| `calendar_name` | string | Yes | Calendar/task list name |
+| `task_uids` | array\|string | Yes | Task UIDs; an array or a comma-separated string. At most 100 per call |
+| `status` | string | For update | `NEEDS-ACTION`, `IN-PROCESS`, `COMPLETED`, `CANCELLED` |
+| `percent_complete` | string | For update | Percent complete (0-100) |
+| `due` | string | For update | New due date (`YYYY-MM-DD` or ISO datetime) |
+| `priority` | string | For update | New priority (1-9) |
+| `description` | string | For update | New description |
+| `instance` | string | No | Nextcloud instance name |
+
+`summary` is not offered: giving every task the same title is not a bulk edit.
+
+**Under the hood:** Loops over the UIDs. CalDAV has no partial update, so `update` fetches each object, replaces the properties and writes the whole thing back — `status: COMPLETED` also sets `COMPLETED` and `PERCENT-COMPLETE: 100`, exactly like `nc_tasks_update`. The calendar name and every UID are checked for path separators first: both land in the path of an authenticated request. Best effort: a task that fails does not stop the rest. Returns `update: 18 of 20 tasks` plus one line per failure.
+
 ---
 
-## Files (9 tools)
+## Files (10 tools)
 
 **Required app:** None (WebDAV is a Nextcloud core feature).
 **Required permissions:** File read/write permissions for the configured user. Individual file/folder permissions (shares, group folders) are enforced by Nextcloud.
@@ -1098,6 +1159,22 @@ List or manage file shares -- internal shares as well as public links.
 On `update`, passing `password`, `expire_date` or `note` as an empty string removes that setting; omitting the argument leaves it unchanged.
 
 **Under the hood:** `/ocs/v2.php/apps/files_sharing/api/v1/shares[/{share_id}]` via the OCS envelope. Responses are reduced to the fields worth reading (`id`, `share_type`, `share_with`, `path`, `permissions`, `url`, `token`, `expiration`, `note`) -- a share object carries around thirty, most of them internal bookkeeping.
+
+### nc_files_bulk
+
+Delete, move or copy many files in a single call.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | string | Yes | `delete`, `move`, or `copy` |
+| `paths` | array\|string | Yes | Paths relative to the files root. At most 100 per call. Prefer the array form -- file names may contain commas |
+| `destination_dir` | string | For move/copy | Target directory; it has to exist already |
+| `overwrite` | boolean | No | Overwrite existing files at the destination (default false) |
+| `instance` | string | No | Nextcloud instance name |
+
+`move` and `copy` keep each file's name and only change its directory: a bulk call cannot give twenty files one target name.
+
+**Under the hood:** Loops over the paths with `DELETE`, `MOVE` or `COPY` on `/remote.php/webdav/`, the destination being `destination_dir` plus the source's base name. Every path is checked for `..` segments first, so a bulk call cannot climb out of the files root. Best effort: a file that fails does not stop the rest. Returns `move: 18 of 20 files` plus one line per failure.
 
 ---
 

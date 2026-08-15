@@ -73,6 +73,12 @@ Provide comprehensive, reliable Nextcloud integration for AI workflows with zero
 - **What:** The `DoOCS` method on `Client` automatically adds the `OCS-APIRequest: true` header, parses the `{"ocs": {"meta": ..., "data": ...}}` envelope, validates the meta status code, and returns only the `data` field.
 - **Why:** Every OCS endpoint uses this envelope. Handling it once in the client eliminates repetitive parsing in every tool handler.
 
+### Bulk Tools Loop Server-Side and Report Per Item
+
+- **What:** `nc_deck_bulk_cards`, `nc_tasks_bulk`, `nc_notes_bulk` and `nc_files_bulk` take one `action` and a list of IDs, then iterate sequentially. An item that fails is recorded and the loop continues; the result reads `done: 18 of 20 cards` followed by one line per failure. `internal/bulk` holds the shared parts: list parsing (JSON array or comma-separated string, capped at 100), the path-safety checks, and the report.
+- **Why:** Twenty single calls cost twenty round trips and twenty turns' worth of tokens for what is a for-loop on the server. Best effort rather than transactional because none of the underlying APIs offer a transaction — aborting halfway would leave the caller with a partially applied change and no record of which half.
+- **How to extend it:** Each bulk handler calls the same core functions as the matching single-item tool (`markCardDone`, `patchCard`, `applyTaskUpdate`, `removePath`, …), so the two cannot drift apart. Add the core function first, then wire both tools to it. Everything the action needs beyond the item ID is validated before the first request, so a missing `board_id` fails the call once instead of once per card.
+
 ### Compact Responses for List Operations
 
 - **What:** List tools (notes, conversations, boards, etc.) extract only the essential fields into a compact JSON array rather than returning the full API response.
