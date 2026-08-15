@@ -3,6 +3,7 @@ package dav
 import (
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -128,11 +129,16 @@ func byDayRule(t time.Time) string {
 }
 
 // EnsureVTimezone inserts the VTIMEZONE definition for loc into an existing
-// calendar object if it does not already carry one. Needed when an update
-// rewrites a timestamp to a TZID-qualified value in an object that previously
-// stored plain UTC.
+// calendar object unless that very zone is already defined. Needed when an
+// update rewrites a timestamp to a TZID-qualified value in an object that
+// previously stored plain UTC — or a different zone: an event created elsewhere
+// carries its own VTIMEZONE, and settling for "some VTIMEZONE exists" would
+// leave the rewritten DTSTART pointing at a TZID nothing defines.
 func EnsureVTimezone(icalData string, loc *time.Location, year int) string {
-	if strings.Contains(icalData, "BEGIN:VTIMEZONE") {
+	if loc == nil || loc == time.UTC {
+		return icalData
+	}
+	if strings.Contains(icalData, "TZID:"+loc.String()) {
 		return icalData
 	}
 	block := BuildVTimezone(loc, year)
@@ -152,6 +158,82 @@ func EnsureVTimezone(icalData string, loc *time.Location, year int) string {
 		out = append(out, line)
 	}
 	return strings.Join(out, "\r\n") + "\r\n"
+}
+
+// ParseICalDuration reads an RFC 5545 DURATION value such as "PT1H30M",
+// "P2DT3H" or "-P1D". Weeks (P2W) are exclusive of the other parts, per the
+// grammar. Returns false for anything it cannot make sense of, so callers can
+// fall back rather than silently treat a bad value as zero.
+func ParseICalDuration(s string) (time.Duration, bool) {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
+	if s == "" {
+		return 0, false
+	}
+
+	negative := false
+	switch s[0] {
+	case '-':
+		negative = true
+		s = s[1:]
+	case '+':
+		s = s[1:]
+	}
+	if !strings.HasPrefix(s, "P") {
+		return 0, false
+	}
+	s = s[1:]
+
+	units := map[byte]time.Duration{
+		'W': 7 * 24 * time.Hour,
+		'D': 24 * time.Hour,
+		'H': time.Hour,
+		'M': time.Minute,
+		'S': time.Second,
+	}
+
+	var total time.Duration
+	var digits string
+	seenTime, seenAny, seenAfterTime := false, false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == 'T' {
+			seenTime = true
+			continue
+		}
+		if c >= '0' && c <= '9' {
+			digits += string(c)
+			continue
+		}
+		unit, ok := units[c]
+		if !ok || digits == "" {
+			return 0, false
+		}
+		// M is minutes after the T separator; before it, only W and D are legal
+		// — a month is not a fixed duration and has no place here.
+		if c == 'M' && !seenTime {
+			return 0, false
+		}
+		if (c == 'H' || c == 'S') && !seenTime {
+			return 0, false
+		}
+		n, err := strconv.Atoi(digits)
+		if err != nil {
+			return 0, false
+		}
+		total += time.Duration(n) * unit
+		digits = ""
+		seenAny = true
+		seenAfterTime = seenAfterTime || seenTime
+	}
+	// A trailing T with nothing behind it, or leftover digits without a unit,
+	// is not a duration the grammar allows.
+	if digits != "" || !seenAny || (seenTime && !seenAfterTime) {
+		return 0, false
+	}
+	if negative {
+		total = -total
+	}
+	return total, true
 }
 
 // FormatICalLocalIn renders a datetime as a TZID-qualified local value (no

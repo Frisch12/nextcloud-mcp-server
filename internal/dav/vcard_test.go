@@ -423,3 +423,60 @@ func TestParseVCard_KeepsPhotoGivenAsURI(t *testing.T) {
 		t.Errorf("expected the URI to be preserved, got %q", got)
 	}
 }
+
+func TestEscapeVCardValue(t *testing.T) {
+	tests := []struct {
+		name     string
+		property string
+		in       string
+		want     string
+	}{
+		{
+			// Without escaping everything after the newline is stored as
+			// further vCard properties.
+			name: "newline cannot end the property line", property: "NICKNAME",
+			in: "e2e\r\nX-INJECTED:value", want: `e2e\nX-INJECTED:value`,
+		},
+		{name: "semicolon is escaped in text values", property: "NOTE", in: "a;b", want: `a\;b`},
+		{name: "comma is escaped", property: "NOTE", in: "a,b", want: `a\,b`},
+		{name: "backslash is doubled", property: "NOTE", in: `a\b`, want: `a\\b`},
+		{
+			// ADR is structured: its semicolons separate the seven components.
+			name: "structured values keep their separators", property: "ADR",
+			in: ";;Musterstr. 1;Berlin;;12345;Germany", want: ";;Musterstr. 1;Berlin;;12345;Germany",
+		},
+		{name: "plain text is untouched", property: "FN", in: "Dennis Fricke", want: "Dennis Fricke"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := EscapeVCardValue(tc.property, tc.in); got != tc.want {
+				t.Errorf("EscapeVCardValue(%q, %q) = %q, want %q", tc.property, tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBuildVCardEscapesInjectedProperties(t *testing.T) {
+	card := BuildVCard("uid-1", map[string]any{
+		"fn":       "Test",
+		"nickname": "e2e\r\nX-INJECTED:value",
+	})
+	// Escaped correctly, the payload stays inside the NICKNAME value; a failure
+	// would show up as a line of its own.
+	for line := range strings.SplitSeq(card, "\r\n") {
+		if strings.HasPrefix(line, "X-INJECTED") {
+			t.Errorf("an injected property survived into the vCard:\n%s", card)
+		}
+	}
+}
+
+func TestUpdateVCardRemovesPropertyOnEmptyValue(t *testing.T) {
+	original := "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:uid-1\r\nFN:Test\r\nNICKNAME:old\r\nEND:VCARD\r\n"
+	got := UpdateVCard(original, map[string]any{"nickname": ""})
+	if strings.Contains(got, "NICKNAME") {
+		t.Errorf("an empty value should remove the property:\n%s", got)
+	}
+	if !strings.Contains(got, "FN:Test") {
+		t.Error("an unrelated property was dropped")
+	}
+}

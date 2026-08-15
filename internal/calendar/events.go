@@ -74,8 +74,19 @@ func eventTime(comp map[string]string, key string, loc *time.Location) time.Time
 	return parseICalTime(comp[key], loc)
 }
 
-// occurrenceEnd is when an event stops being current. DTEND wins; without it
-// RFC 5545 gives a date-only event one day and a timed event zero duration.
+// dateOnly reduces an ISO datetime to its date part. Anything that is not a
+// datetime is returned unchanged.
+func dateOnly(s string) string {
+	date, _, found := strings.Cut(s, "T")
+	if !found {
+		return s
+	}
+	return date
+}
+
+// occurrenceEnd is when an event stops being current. DTEND wins, then DURATION;
+// without either RFC 5545 gives a date-only event one day and a timed event zero
+// duration.
 func occurrenceEnd(comp map[string]string, loc *time.Location) time.Time {
 	if end := eventTime(comp, "DTEND", loc); !end.IsZero() {
 		return end
@@ -83,6 +94,12 @@ func occurrenceEnd(comp map[string]string, loc *time.Location) time.Time {
 	start := eventTime(comp, "DTSTART", loc)
 	if start.IsZero() {
 		return time.Time{}
+	}
+	// An event may state its length as DURATION instead of DTEND. Ignoring it
+	// would end the event the moment it starts, dropping a meeting that is
+	// currently running from "upcoming" listings and availability lookups.
+	if d, ok := dav.ParseICalDuration(comp["DURATION"]); ok {
+		return start.Add(d)
 	}
 	if dav.IsICalDateOnly(comp["DTSTART"]) {
 		return start.AddDate(0, 0, 1)
@@ -211,8 +228,12 @@ func (s *service) createEvent(ctx context.Context, req mcp.CallToolRequest) (*mc
 	// component skips the zone conversion (Nextcloud's search results do).
 	var vtimezone string
 	if allDay || dav.IsDateOnly(start) {
+		// all_day together with a datetime would write DTSTART;VALUE=DATE with a
+		// time in it — not a valid DATE — and the DTEND fallback below, which
+		// parses dates only, would then leave the event without an end at all.
+		start = dateOnly(start)
 		props["DTSTART;VALUE=DATE"] = dav.FormatICalLocalIn(start, nc.Location())
-		end := req.GetString("end_datetime", "")
+		end := dateOnly(req.GetString("end_datetime", ""))
 		if end == "" {
 			// An all-day event without DTEND is skipped by every time-range
 			// REPORT, making it invisible to listing and availability lookups.
@@ -714,7 +735,16 @@ func (s *service) bulkOperations(ctx context.Context, req mcp.CallToolRequest) (
 				updates["LOCATION"] = v
 			}
 			if len(updates) > 0 {
-				updated := dav.UpdateICalComponent(prop.CalendarData, "VEVENT", updates)
+				// prop.CalendarData may be the server's *expanded* form: with a
+				// time range the query asks for recurrences to be resolved, which
+				// strips RRULE and drops VTIMEZONE. Writing that back would turn a
+				// series into a pile of single events, so the stored object is
+				// fetched again and patched as it actually is.
+				original, oStatus, oErr := nc.DoRaw("GET", r.Href, nil, nil)
+				if oErr != nil || oStatus != http.StatusOK {
+					continue
+				}
+				updated := dav.UpdateICalComponent(string(original), "VEVENT", updates)
 				headers := map[string]string{"Content-Type": "text/calendar; charset=utf-8"}
 				_, uStatus, uErr := nc.DoRaw("PUT", r.Href, []byte(updated), headers)
 				if uErr == nil && (uStatus == http.StatusNoContent || uStatus == http.StatusOK || uStatus == http.StatusCreated) {

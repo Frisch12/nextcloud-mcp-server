@@ -14,10 +14,10 @@ func BuildVCard(uid string, fields map[string]any) string {
 	fmt.Fprintf(&sb, "UID:%s\r\n", uid)
 
 	if fn, ok := fields["fn"].(string); ok && fn != "" {
-		fmt.Fprintf(&sb, "FN:%s\r\n", fn)
+		fmt.Fprintf(&sb, "FN:%s\r\n", EscapeVCardValue("FN", fn))
 	}
 	if n, ok := fields["n"].(string); ok && n != "" {
-		fmt.Fprintf(&sb, "N:%s\r\n", n)
+		fmt.Fprintf(&sb, "N:%s\r\n", EscapeVCardValue("N", n))
 	}
 
 	writeVCardField(&sb, fields, "email", "EMAIL")
@@ -42,15 +42,51 @@ func writeVCardField(sb *strings.Builder, fields map[string]any, jsonKey, vcardK
 	switch v := val.(type) {
 	case string:
 		if v != "" {
-			fmt.Fprintf(sb, "%s:%s\r\n", vcardKey, v)
+			fmt.Fprintf(sb, "%s:%s\r\n", vcardKey, EscapeVCardValue(vcardKey, v))
 		}
 	case []any:
 		for _, item := range v {
 			if s, ok := item.(string); ok && s != "" {
-				fmt.Fprintf(sb, "%s:%s\r\n", vcardKey, s)
+				fmt.Fprintf(sb, "%s:%s\r\n", vcardKey, EscapeVCardValue(vcardKey, s))
 			}
 		}
 	}
+}
+
+// structuredVCardProps keep their semicolons: the separator is what gives the
+// value its components (ADR has seven, N has five).
+var structuredVCardProps = map[string]bool{"ADR": true, "N": true, "GENDER": true}
+
+// EscapeVCardValue applies RFC 6350 §3.4 escaping. Without it a value carrying
+// a newline ends the property line and everything after it is stored as further
+// vCard properties — a contact note or nickname could inject arbitrary fields.
+// Structured properties keep their component separator but escape everything
+// else.
+func EscapeVCardValue(property, value string) string {
+	var sb strings.Builder
+	sb.Grow(len(value))
+	for _, r := range value {
+		switch r {
+		case '\\':
+			sb.WriteString(`\\`)
+		case '\n':
+			sb.WriteString(`\n`)
+		case '\r':
+			// A bare CR carries no meaning of its own inside a value; dropping it
+			// keeps CRLF from turning into two escapes.
+		case ',':
+			sb.WriteString(`\,`)
+		case ';':
+			if structuredVCardProps[strings.ToUpper(property)] {
+				sb.WriteRune(';')
+				continue
+			}
+			sb.WriteString(`\;`)
+		default:
+			sb.WriteRune(r)
+		}
+	}
+	return sb.String()
 }
 
 // ── vCard Parser ──
@@ -175,7 +211,7 @@ func UpdateVCard(vcardData string, updates map[string]any) string {
 				}
 				vcardKey := strings.ToUpper(k)
 				if s, ok := v.(string); ok && s != "" {
-					result = append(result, fmt.Sprintf("%s:%s", vcardKey, s))
+					result = append(result, fmt.Sprintf("%s:%s", vcardKey, EscapeVCardValue(vcardKey, s)))
 				}
 			}
 			result = append(result, line)
@@ -190,8 +226,10 @@ func UpdateVCard(vcardData string, updates map[string]any) string {
 
 		lk := strings.ToLower(key)
 		if newVal, ok := updates[lk]; ok {
+			// An empty value drops the line: that is how a caller removes a
+			// property it no longer wants.
 			if s, ok := newVal.(string); ok && s != "" {
-				result = append(result, fmt.Sprintf("%s:%s", key, s))
+				result = append(result, fmt.Sprintf("%s:%s", key, EscapeVCardValue(key, s)))
 			}
 			updatedKeys[strings.ToUpper(key)] = true
 			continue

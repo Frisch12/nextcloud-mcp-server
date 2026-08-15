@@ -96,7 +96,7 @@ func BuildSearchBody(scope string, conditions string, limit int) string {
     <d:orderby/>
     %s
   </d:basicsearch>
-</d:searchrequest>`, scope, conditions, limitXML)
+</d:searchrequest>`, xmlEscape(scope), conditions, limitXML)
 }
 
 func BuildSearchNameCondition(pattern string) string {

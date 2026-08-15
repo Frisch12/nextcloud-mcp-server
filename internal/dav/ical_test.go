@@ -715,3 +715,65 @@ func TestFormatICalDateIn_UTCFallbackStaysAnInstant(t *testing.T) {
 		t.Errorf("expected a UTC designator, got %q", got)
 	}
 }
+
+func TestParseICalDuration(t *testing.T) {
+	valid := []struct {
+		in   string
+		want time.Duration
+	}{
+		{"PT1H", time.Hour},
+		{"PT1H30M", 90 * time.Minute},
+		{"PT45M", 45 * time.Minute},
+		{"P1D", 24 * time.Hour},
+		{"P2DT3H", 51 * time.Hour},
+		{"P1W", 7 * 24 * time.Hour},
+		{"PT30S", 30 * time.Second},
+		{"-PT1H", -time.Hour},
+	}
+	for _, tc := range valid {
+		t.Run(tc.in, func(t *testing.T) {
+			got, ok := ParseICalDuration(tc.in)
+			if !ok {
+				t.Fatalf("ParseICalDuration(%q) reported failure", tc.in)
+			}
+			if got != tc.want {
+				t.Errorf("ParseICalDuration(%q) = %v, want %v", tc.in, got, tc.want)
+			}
+		})
+	}
+
+	// Rejected rather than silently read as zero, so callers can fall back.
+	for _, in := range []string{"", "1H", "P", "PT", "PTH", "P1M", "PT1X", "P1DT"} {
+		t.Run("rejects "+in, func(t *testing.T) {
+			if _, ok := ParseICalDuration(in); ok {
+				t.Errorf("ParseICalDuration(%q) was accepted", in)
+			}
+		})
+	}
+}
+
+func TestEnsureVTimezoneChecksTheZoneNotJustThePresenceOfOne(t *testing.T) {
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An event created elsewhere carries a VTIMEZONE for a different zone. The
+	// rewritten DTSTART points at Europe/Berlin, so that definition must be
+	// added rather than assumed present.
+	foreign := "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:America/New_York\r\nEND:VTIMEZONE\r\n" +
+		"BEGIN:VEVENT\r\nDTSTART;TZID=Europe/Berlin:20260815T100000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+
+	got := EnsureVTimezone(foreign, berlin, 2026)
+	if !strings.Contains(got, "TZID:Europe/Berlin") {
+		t.Errorf("the referenced zone was not added:\n%s", got)
+	}
+	if !strings.Contains(got, "TZID:America/New_York") {
+		t.Error("the existing zone definition was lost")
+	}
+
+	// Already present: nothing to do.
+	twice := EnsureVTimezone(got, berlin, 2026)
+	if strings.Count(twice, "TZID:Europe/Berlin") != strings.Count(got, "TZID:Europe/Berlin") {
+		t.Error("the zone was added a second time")
+	}
+}
