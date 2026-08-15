@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -51,6 +52,26 @@ func parseIntList(v string) ([]int, error) {
 		out = append(out, n)
 	}
 	return out, nil
+}
+
+// cardPath builds the REST path of a card. Deck's card routes carry the board
+// and the stack, not just the card ID.
+func cardPath(board, stack, card string) string {
+	return fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s", deckAPI, board, stack, card)
+}
+
+// apiErr turns a failed Deck response into an error. The body is truncated:
+// Deck answers some failures with a full HTML error page, and a bulk report
+// carrying twenty of those would be unreadable.
+func apiErr(status int, data []byte) error {
+	msg := strings.TrimSpace(string(data))
+	if r := []rune(msg); len(r) > 160 {
+		msg = string(r[:160]) + "…"
+	}
+	if msg == "" {
+		return fmt.Errorf("HTTP %d", status)
+	}
+	return fmt.Errorf("HTTP %d: %s", status, msg)
 }
 
 // ── Boards ──
@@ -374,26 +395,44 @@ func (s *service) createCard(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	return mcp.NewToolResultText(string(out)), nil
 }
 
-func (s *service) updateCard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	nc, err := s.reg.GetClient(req.GetString("instance", ""))
-	if err != nil {
-		return mcp.NewToolResultError(err.Error()), nil
+// cardChanges collects the card fields the caller wants changed. Only the keys
+// that are present are written; everything else is carried over from the stored
+// card by patchCard.
+func cardChanges(req mcp.CallToolRequest, fields ...string) (map[string]any, error) {
+	changes := map[string]any{}
+	for _, f := range fields {
+		v := req.GetString(f, "")
+		if v == "" {
+			continue
+		}
+		if f == "order" {
+			order, err := atoiArg(v)
+			if err != nil {
+				return nil, fmt.Errorf("order must be numeric: %v", err)
+			}
+			changes[f] = order
+			continue
+		}
+		changes[f] = v
 	}
-	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
+	return changes, nil
+}
 
-	// The Deck API requires title, type, and owner on every card PUT and
-	// answers an empty 400 otherwise, so fetch the current card and merge the
-	// requested changes into it.
+// patchCard merges changes into a stored card. The Deck API requires title,
+// type, and owner on every card PUT and answers an empty 400 otherwise, so the
+// current card is fetched first and the changes are merged into it.
+func patchCard(nc *nextcloud.Client, board, stack, card string, changes map[string]any) ([]byte, error) {
+	path := cardPath(board, stack, card)
 	data, status, err := nc.DoJSON("GET", path, nil)
 	if err != nil {
-		return mcp.NewToolResultError(err.Error()), nil
+		return nil, err
 	}
 	if status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d fetching card: %s", status, string(data))), nil
+		return nil, fmt.Errorf("fetching card: %w", apiErr(status, data))
 	}
 	var current map[string]any
 	if err := json.Unmarshal(data, &current); err != nil {
-		return mcp.NewToolResultError(fmt.Sprintf("parse card: %v", err)), nil
+		return nil, fmt.Errorf("parse card: %v", err)
 	}
 
 	owner := current["owner"]
@@ -414,31 +453,30 @@ func (s *service) updateCard(ctx context.Context, req mcp.CallToolRequest) (*mcp
 		"duedate":     current["duedate"],
 		"startdate":   current["startdate"],
 	}
-	if v := req.GetString("title", ""); v != "" {
-		body["title"] = v
-	}
-	if v := req.GetString("description", ""); v != "" {
-		body["description"] = v
-	}
-	if v := req.GetString("duedate", ""); v != "" {
-		body["duedate"] = v
-	}
-	if v := req.GetString("startdate", ""); v != "" {
-		body["startdate"] = v
-	}
-	if v := req.GetString("order", ""); v != "" {
-		order, err := atoiArg(v)
-		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("order must be numeric: %v", err)), nil
-		}
-		body["order"] = order
-	}
+	maps.Copy(body, changes)
+
 	data, status, err = nc.DoJSON("PUT", path, body)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, apiErr(status, data)
+	}
+	return data, nil
+}
+
+func (s *service) updateCard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	if status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	changes, err := cardChanges(req, "title", "description", "duedate", "startdate", "order")
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	data, err := patchCard(nc, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""), changes)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
 	}
 	var card map[string]any
 	json.Unmarshal(data, &card)
@@ -446,18 +484,39 @@ func (s *service) updateCard(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	return mcp.NewToolResultText(string(out)), nil
 }
 
+// removeCard deletes a single card.
+func removeCard(nc *nextcloud.Client, board, stack, card string) error {
+	data, status, err := nc.DoJSON("DELETE", cardPath(board, stack, card), nil)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK && status != http.StatusNoContent {
+		return apiErr(status, data)
+	}
+	return nil
+}
+
+// cardVerb drives the card sub-routes that all look the same: a PUT on
+// .../cards/{id}/{verb} with an optional body. Covers archive, unarchive and
+// the label/user assignments.
+func cardVerb(nc *nextcloud.Client, board, stack, card, verb string, body map[string]any) error {
+	data, status, err := nc.DoJSON("PUT", cardPath(board, stack, card)+"/"+verb, body)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return apiErr(status, data)
+	}
+	return nil
+}
+
 func (s *service) deleteCard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	nc, err := s.reg.GetClient(req.GetString("instance", ""))
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
-	_, status, err := nc.DoJSON("DELETE", path, nil)
-	if err != nil {
+	if err := removeCard(nc, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", "")); err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status != http.StatusOK && status != http.StatusNoContent {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d deleting card", status)), nil
 	}
 	return mcp.NewToolResultText("Card deleted"), nil
 }
@@ -467,13 +526,8 @@ func (s *service) archiveCard(ctx context.Context, req mcp.CallToolRequest) (*mc
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/archive", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
-	data, status, err := nc.DoJSON("PUT", path, nil)
-	if err != nil {
+	if err := cardVerb(nc, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""), "archive", nil); err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
 	}
 	return mcp.NewToolResultText("Card archived"), nil
 }
@@ -483,21 +537,32 @@ func (s *service) unarchiveCard(ctx context.Context, req mcp.CallToolRequest) (*
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/unarchive", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
-	data, status, err := nc.DoJSON("PUT", path, nil)
-	if err != nil {
+	if err := cardVerb(nc, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""), "unarchive", nil); err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
 	}
 	return mcp.NewToolResultText("Card unarchived"), nil
 }
 
-// setCardDone toggles a card's completion flag. The REST API cannot do this:
+// markCardDone toggles a card's completion flag. The REST API cannot do this:
 // CardApiController::update() has no done parameter, so the flag is only
 // reachable through Deck's internal routes (CardController::done/undone), which
-// take the card ID alone — no board or stack in the path.
+// take the card ID alone — no board or stack in the path. cardID must already
+// be known to be numeric: it lands in the path of an authenticated request.
+func markCardDone(nc *nextcloud.Client, cardID string, done bool) ([]byte, error) {
+	action := "undone"
+	if done {
+		action = "done"
+	}
+	data, status, err := nc.DoAppJSON("PUT", fmt.Sprintf("/index.php/apps/deck/cards/%s/%s", cardID, action), nil)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, apiErr(status, data)
+	}
+	return data, nil
+}
+
 func (s *service) setCardDone(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	nc, err := s.reg.GetClient(req.GetString("instance", ""))
 	if err != nil {
@@ -512,17 +577,9 @@ func (s *service) setCardDone(ctx context.Context, req mcp.CallToolRequest) (*mc
 		return mcp.NewToolResultError("done is required and must be a boolean"), nil
 	}
 
-	action := "undone"
-	if done {
-		action = "done"
-	}
-	path := fmt.Sprintf("/index.php/apps/deck/cards/%d/%s", cardID, action)
-	data, status, err := nc.DoAppJSON("PUT", path, nil)
+	data, err := markCardDone(nc, strconv.Itoa(cardID), done)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
 	}
 	var card map[string]any
 	if err := json.Unmarshal(data, &card); err != nil {
@@ -530,6 +587,24 @@ func (s *service) setCardDone(ctx context.Context, req mcp.CallToolRequest) (*mc
 	}
 	out, _ := json.MarshalIndent(card, "", "  ")
 	return mcp.NewToolResultText(string(out)), nil
+}
+
+// moveCard moves a card into targetStack. Deck's reorder handler takes
+// $stackId, and Nextcloud's dispatcher lets the URL segment win over the request
+// body. Putting the *source* stack in the path therefore answers 200 while the
+// card never leaves it. The target stack has to go into the path; the body
+// repeats it for older versions that read it from there.
+func moveCard(nc *nextcloud.Client, board, card string, targetStack, order int) ([]byte, error) {
+	body := map[string]any{"stackId": targetStack, "order": order}
+	path := fmt.Sprintf("%s/boards/%s/stacks/%d/cards/%s/reorder", deckAPI, board, targetStack, card)
+	data, status, err := nc.DoJSON("PUT", path, body)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, apiErr(status, data)
+	}
+	return data, nil
 }
 
 func (s *service) reorderCard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -545,20 +620,9 @@ func (s *service) reorderCard(ctx context.Context, req mcp.CallToolRequest) (*mc
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("order must be numeric: %v", err)), nil
 	}
-	// Deck's reorder handler takes $stackId, and Nextcloud's dispatcher lets the
-	// URL segment win over the request body. Putting the *source* stack in the
-	// path therefore answers 200 while the card never leaves it. The target
-	// stack has to go into the path; the body repeats it for older versions
-	// that read it from there.
-	body := map[string]any{"stackId": targetStack, "order": order}
-	path := fmt.Sprintf("%s/boards/%s/stacks/%d/cards/%s/reorder",
-		deckAPI, req.GetString("board_id", ""), targetStack, req.GetString("card_id", ""))
-	data, status, err := nc.DoJSON("PUT", path, body)
+	data, err := moveCard(nc, req.GetString("board_id", ""), req.GetString("card_id", ""), targetStack, order)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
 	}
 	// The response carries the cards whose order changed — return it so the
 	// caller can see the move actually happened.
@@ -658,13 +722,8 @@ func (s *service) assignLabel(ctx context.Context, req mcp.CallToolRequest) (*mc
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 	body := map[string]any{"labelId": req.GetString("label_id", "")}
-	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/assignLabel", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
-	data, status, err := nc.DoJSON("PUT", path, body)
-	if err != nil {
+	if err := cardVerb(nc, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""), "assignLabel", body); err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
 	}
 	return mcp.NewToolResultText("Label assigned"), nil
 }
@@ -675,13 +734,8 @@ func (s *service) removeLabel(ctx context.Context, req mcp.CallToolRequest) (*mc
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 	body := map[string]any{"labelId": req.GetString("label_id", "")}
-	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/removeLabel", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
-	data, status, err := nc.DoJSON("PUT", path, body)
-	if err != nil {
+	if err := cardVerb(nc, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""), "removeLabel", body); err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
 	}
 	return mcp.NewToolResultText("Label removed"), nil
 }
@@ -692,13 +746,8 @@ func (s *service) assignUser(ctx context.Context, req mcp.CallToolRequest) (*mcp
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 	body := map[string]any{"userId": req.GetString("user_id", "")}
-	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/assignUser", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
-	data, status, err := nc.DoJSON("PUT", path, body)
-	if err != nil {
+	if err := cardVerb(nc, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""), "assignUser", body); err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
 	}
 	return mcp.NewToolResultText("User assigned"), nil
 }
@@ -709,13 +758,8 @@ func (s *service) unassignUser(ctx context.Context, req mcp.CallToolRequest) (*m
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 	body := map[string]any{"userId": req.GetString("user_id", "")}
-	path := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/unassignUser", deckAPI, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""))
-	data, status, err := nc.DoJSON("PUT", path, body)
-	if err != nil {
+	if err := cardVerb(nc, req.GetString("board_id", ""), req.GetString("stack_id", ""), req.GetString("card_id", ""), "unassignUser", body); err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
 	}
 	return mcp.NewToolResultText("User unassigned"), nil
 }
@@ -1121,6 +1165,31 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				ip,
 			),
 			Handler: s.unassignUser,
+		},
+
+		// ── Bulk ──
+
+		{
+			Tool: mcp.NewTool("nc_deck_bulk_cards",
+				mcp.WithDescription("Run one action over many cards in a single call — the server loops over the IDs. Best effort: a card that fails does not stop the rest, and the result names the ones that failed"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
+				mcp.WithString("action", mcp.Description("What to do with every listed card"), mcp.Required(),
+					mcp.Enum("done", "undone", "archive", "unarchive", "delete", "move", "update", "assign_label", "remove_label", "assign_user", "unassign_user")),
+				mcp.WithArray("card_ids", mcp.WithStringItems(), mcp.Description("Card IDs (from nc_deck_list_cards); a comma-separated string is also accepted. At most 100 per call"), mcp.Required()),
+				mcp.WithString("board_id", mcp.Description("Board ID — required for every action except done/undone")),
+				mcp.WithString("stack_id", mcp.Description("Stack the cards currently live in — required for every action except done/undone")),
+				mcp.WithString("target_stack_id", mcp.Description("Target stack (move)")),
+				mcp.WithString("order", mcp.Description("Position of the first card in the target stack (move, default 0); the others follow it")),
+				mcp.WithString("description", mcp.Description("New description (update)")),
+				mcp.WithString("duedate", mcp.Description("New due date, ISO-8601 (update)")),
+				mcp.WithString("startdate", mcp.Description("New start date, ISO-8601 (update)")),
+				mcp.WithString("label_id", mcp.Description("Label ID (assign_label, remove_label)")),
+				mcp.WithString("user_id", mcp.Description("User ID (assign_user, unassign_user)")),
+				ip,
+			),
+			Handler: s.bulkCards,
 		},
 	}
 }
