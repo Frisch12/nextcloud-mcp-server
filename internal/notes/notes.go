@@ -209,12 +209,8 @@ func (s *service) remove(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 	}
 
 	noteID := req.GetString("note_id", "")
-	_, status, err := nc.DoJSON("DELETE", notesAPI+"/"+noteID, nil)
-	if err != nil {
+	if err := deleteNote(nc, noteID); err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status != http.StatusOK && status != http.StatusNoContent {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d deleting note %s", status, noteID)), nil
 	}
 	return mcp.NewToolResultText(fmt.Sprintf("Note %s deleted", noteID)), nil
 }
@@ -393,6 +389,20 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				ip,
 			),
 			Handler: s.getAttachment,
+		},
+		{
+			Tool: mcp.NewTool("nc_notes_bulk",
+				mcp.WithDescription("Update or delete many notes in a single call — the server loops over the IDs. Best effort: a note that fails does not stop the rest, and the result names the ones that failed"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
+				mcp.WithString("action", mcp.Description("What to do with every listed note"), mcp.Required(), mcp.Enum("update", "delete")),
+				mcp.WithArray("note_ids", mcp.WithStringItems(), mcp.Description("Note IDs (from nc_notes_list or nc_notes_search); a comma-separated string is also accepted. At most 100 per call"), mcp.Required()),
+				mcp.WithString("category", mcp.Description("New category for every note (update); an empty string moves them back to uncategorised")),
+				mcp.WithBoolean("favorite", mcp.Description("Set or clear the favourite flag on every note (update)")),
+				ip,
+			),
+			Handler: s.bulkNotes,
 		},
 	}
 }
