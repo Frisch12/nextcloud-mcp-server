@@ -27,6 +27,32 @@ func atoiArg(v string) (int, error) {
 	return strconv.Atoi(strings.TrimSpace(v))
 }
 
+// parseStringList splits a comma-separated tool argument, dropping empty
+// entries so that trailing commas and stray whitespace are harmless.
+func parseStringList(v string) []string {
+	out := []string{}
+	for part := range strings.SplitSeq(v, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// parseIntList is parseStringList for numeric IDs. Deck rejects IDs sent as
+// JSON strings, so they have to arrive as numbers.
+func parseIntList(v string) ([]int, error) {
+	out := []int{}
+	for _, part := range parseStringList(v) {
+		n, err := atoiArg(part)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
 // ── Boards ──
 
 func (s *service) listBoards(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -309,6 +335,24 @@ func (s *service) createCard(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	if v := req.GetString("duedate", ""); v != "" {
 		body["duedate"] = v
 	}
+	if v := req.GetString("startdate", ""); v != "" {
+		body["startdate"] = v
+	}
+	if v := req.GetString("color", ""); v != "" {
+		body["color"] = v
+	}
+	// Deck applies labels and assignees during creation, which saves a round of
+	// assignLabel/assignUser calls per card.
+	if v := req.GetString("labels", ""); v != "" {
+		labels, err := parseIntList(v)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("labels must be a comma-separated list of label IDs: %v", err)), nil
+		}
+		body["labels"] = labels
+	}
+	if v := req.GetString("users", ""); v != "" {
+		body["users"] = parseStringList(v)
+	}
 	if v := req.GetString("order", ""); v != "" {
 		order, err := atoiArg(v)
 		if err != nil {
@@ -368,6 +412,7 @@ func (s *service) updateCard(ctx context.Context, req mcp.CallToolRequest) (*mcp
 		"description": current["description"],
 		"order":       current["order"],
 		"duedate":     current["duedate"],
+		"startdate":   current["startdate"],
 	}
 	if v := req.GetString("title", ""); v != "" {
 		body["title"] = v
@@ -377,6 +422,9 @@ func (s *service) updateCard(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	}
 	if v := req.GetString("duedate", ""); v != "" {
 		body["duedate"] = v
+	}
+	if v := req.GetString("startdate", ""); v != "" {
+		body["startdate"] = v
 	}
 	if v := req.GetString("order", ""); v != "" {
 		order, err := atoiArg(v)
@@ -444,6 +492,42 @@ func (s *service) unarchiveCard(ctx context.Context, req mcp.CallToolRequest) (*
 		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
 	}
 	return mcp.NewToolResultText("Card unarchived"), nil
+}
+
+// setCardDone toggles a card's completion flag. The REST API cannot do this:
+// CardApiController::update() has no done parameter, so the flag is only
+// reachable through Deck's internal routes (CardController::done/undone), which
+// take the card ID alone — no board or stack in the path.
+func (s *service) setCardDone(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	cardID, err := atoiArg(req.GetString("card_id", ""))
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("card_id must be numeric: %v", err)), nil
+	}
+	done, ok := req.GetArguments()["done"].(bool)
+	if !ok {
+		return mcp.NewToolResultError("done is required and must be a boolean"), nil
+	}
+
+	action := "undone"
+	if done {
+		action = "done"
+	}
+	path := fmt.Sprintf("/index.php/apps/deck/cards/%d/%s", cardID, action)
+	data, status, err := nc.DoAppJSON("PUT", path, nil)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if status != http.StatusOK {
+		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
+	}
+	var card map[string]any
+	json.Unmarshal(data, &card)
+	out, _ := json.MarshalIndent(card, "", "  ")
+	return mcp.NewToolResultText(string(out)), nil
 }
 
 func (s *service) reorderCard(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -790,6 +874,10 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithString("title", mcp.Description("Card title"), mcp.Required()),
 				mcp.WithString("description", mcp.Description("Card description (markdown)")),
 				mcp.WithString("duedate", mcp.Description("Due date (ISO-8601)")),
+				mcp.WithString("startdate", mcp.Description("Start date (ISO-8601)")),
+				mcp.WithString("color", mcp.Description("Hex color without # (e.g. 31CC7C)")),
+				mcp.WithString("labels", mcp.Description("Comma-separated label IDs (from nc_deck_list_labels) to attach right away")),
+				mcp.WithString("users", mcp.Description("Comma-separated user IDs to assign right away")),
 				mcp.WithString("order", mcp.Description("Sort order")),
 				ip,
 			),
@@ -797,7 +885,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		},
 		{
 			Tool: mcp.NewTool("nc_deck_update_card",
-				mcp.WithDescription("Update a card's properties (partial update: fetches the current card and merges the given fields)"),
+				mcp.WithDescription("Update a card's properties (partial update: fetches the current card and merges the given fields). The done flag is not part of this API — use nc_deck_set_card_done"),
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithOpenWorldHintAnnotation(true),
@@ -807,6 +895,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithString("title", mcp.Description("New title")),
 				mcp.WithString("description", mcp.Description("New description")),
 				mcp.WithString("duedate", mcp.Description("New due date (ISO-8601)")),
+				mcp.WithString("startdate", mcp.Description("New start date (ISO-8601)")),
 				mcp.WithString("order", mcp.Description("New sort order")),
 				ip,
 			),
@@ -852,6 +941,18 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 			Handler: s.unarchiveCard,
 		},
 		{
+			Tool: mcp.NewTool("nc_deck_set_card_done",
+				mcp.WithDescription("Mark a card as done or undone. Needs only the card ID — Deck's completion flag lives on a route that takes no board or stack"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
+				mcp.WithString("card_id", mcp.Description("Card ID (from nc_deck_list_cards)"), mcp.Required()),
+				mcp.WithBoolean("done", mcp.Description("true marks the card done, false clears the flag"), mcp.Required()),
+				ip,
+			),
+			Handler: s.setCardDone,
+		},
+		{
 			Tool: mcp.NewTool("nc_deck_reorder_card",
 				mcp.WithDescription("Move a card to a different stack or position"),
 				mcp.WithReadOnlyHintAnnotation(false),
@@ -865,6 +966,45 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				ip,
 			),
 			Handler: s.reorderCard,
+		},
+
+		// ── Comments & Attachments ──
+
+		{
+			Tool: mcp.NewTool("nc_deck_card_comments",
+				mcp.WithDescription("Read or manage the comments of a card. action 'list' (optional limit/offset), 'create' (message), 'update' (comment_id, message), 'delete' (comment_id)"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
+				mcp.WithString("action", mcp.Description("'list', 'create', 'update', or 'delete'"), mcp.Required()),
+				mcp.WithString("card_id", mcp.Description("Card ID (from nc_deck_list_cards)"), mcp.Required()),
+				mcp.WithString("message", mcp.Description("Comment text (for create and update)")),
+				mcp.WithString("comment_id", mcp.Description("Comment ID (for update and delete)")),
+				mcp.WithString("parent_id", mcp.Description("Comment ID to reply to (for create)")),
+				mcp.WithString("limit", mcp.Description("Max comments to return (for list, default 20)")),
+				mcp.WithString("offset", mcp.Description("Offset into the comment list (for list)")),
+				ip,
+			),
+			Handler: s.cardComments,
+		},
+		{
+			Tool: mcp.NewTool("nc_deck_card_attachments",
+				mcp.WithDescription("Read or manage the attachments of a card. action 'list', 'upload' (filename, content), 'download' (attachment_id), 'delete' (attachment_id)"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithOpenWorldHintAnnotation(true),
+				mcp.WithString("action", mcp.Description("'list', 'upload', 'download', or 'delete'"), mcp.Required()),
+				mcp.WithString("board_id", mcp.Description("Board ID (from nc_deck_list_boards)"), mcp.Required()),
+				mcp.WithString("stack_id", mcp.Description("Stack ID (from nc_deck_list_stacks)"), mcp.Required()),
+				mcp.WithString("card_id", mcp.Description("Card ID (from nc_deck_list_cards)"), mcp.Required()),
+				mcp.WithString("filename", mcp.Description("File name (for upload)")),
+				mcp.WithString("content", mcp.Description("File content (for upload; text, or base64 with content_type ending in ';base64')")),
+				mcp.WithString("content_type", mcp.Description("MIME type of the upload. Add ';base64' suffix for binary content")),
+				mcp.WithString("attachment_id", mcp.Description("Attachment ID (for download and delete, from action 'list')")),
+				mcp.WithString("attachment_type", mcp.Description("Attachment type from the listing: 'deck_file' (default) or 'file' for attachments stored in the Files app")),
+				ip,
+			),
+			Handler: s.cardAttachments,
 		},
 
 		// ── Labels ──
