@@ -133,16 +133,20 @@ func (s *service) shares(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 			}
 			body["permissions"] = perms
 		}
-		if v := req.GetString("password", ""); v != "" {
-			body["password"] = v
+		// On update an empty string is meaningful: it is how a password, an
+		// expiry date or a note is removed again. Only arguments the caller
+		// actually passed are forwarded.
+		args := req.GetArguments()
+		for arg, field := range map[string]string{
+			"password": "password", "expire_date": "expireDate", "note": "note",
+		} {
+			if raw, present := args[arg]; present {
+				if v, ok := raw.(string); ok {
+					body[field] = v
+				}
+			}
 		}
-		if v := req.GetString("expire_date", ""); v != "" {
-			body["expireDate"] = v
-		}
-		if v := req.GetString("note", ""); v != "" {
-			body["note"] = v
-		}
-		if v, ok := req.GetArguments()["public_upload"].(bool); ok {
+		if v, ok := args["public_upload"].(bool); ok {
 			body["publicUpload"] = fmt.Sprintf("%t", v)
 		}
 		if len(body) == 0 {

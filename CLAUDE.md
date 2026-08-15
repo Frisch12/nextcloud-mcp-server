@@ -66,6 +66,10 @@ Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck
 - **Calendar times are stored as `TZID`-qualified local values plus a VTIMEZONE block.**
   Plain UTC denotes the same instant but Nextcloud's search results render it without
   zone conversion, and recurring series drift across DST boundaries.
+- **A `calendar-query` with `<cal:expand>` must never feed a write.** The expanded
+  response has RRULE stripped and VTIMEZONE dropped, so writing it back turns a series
+  into a pile of single events. Use the query to find the objects, then GET each href and
+  patch the stored form (`bulkOperations` in events.go does this).
 - **CalDAV `calendar-query` does not expand recurrences by default** — add
   `<cal:expand>` or a weekly series arrives as its master component with a DTSTART far in
   the past.

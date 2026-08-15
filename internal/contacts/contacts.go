@@ -21,6 +21,35 @@ func contactsBasePath(nc *nextcloud.Client) string {
 	return fmt.Sprintf("/remote.php/dav/addressbooks/users/%s", nc.Username())
 }
 
+// pathSegment guards a value that becomes a segment of a DAV path. A slash or
+// a control character would move the request to a different collection than the
+// caller named, and these requests carry the configured credentials.
+func pathSegment(name, v string) error {
+	switch {
+	case v == "":
+		return fmt.Errorf("%s is required", name)
+	case strings.ContainsAny(v, `/\`):
+		return fmt.Errorf("%s must not contain slashes", name)
+	case strings.ContainsAny(v, "\x00\r\n"):
+		return fmt.Errorf("%s must not contain control characters", name)
+	case v == "." || v == "..":
+		return fmt.Errorf("%s is not a valid name", name)
+	}
+	return nil
+}
+
+// contactPaths validates the address book and contact identifiers and returns
+// the path of the contact's .vcf file.
+func contactPaths(nc *nextcloud.Client, addressbook, uid string) (string, error) {
+	if err := pathSegment("addressbook", addressbook); err != nil {
+		return "", err
+	}
+	if err := pathSegment("uid", uid); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s/%s/%s.vcf", contactsBasePath(nc), addressbook, uid), nil
+}
+
 func (s *service) listAddressbooks(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	nc, err := s.reg.GetClient(req.GetString("instance", ""))
 	if err != nil {
@@ -63,7 +92,11 @@ func (s *service) listContacts(ctx context.Context, req mcp.CallToolRequest) (*m
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	abPath := fmt.Sprintf("%s/%s/", contactsBasePath(nc), req.GetString("addressbook", ""))
+	addressbook := req.GetString("addressbook", "")
+	if err := pathSegment("addressbook", addressbook); err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	abPath := fmt.Sprintf("%s/%s/", contactsBasePath(nc), addressbook)
 	body := dav.BuildPropfindBody("d:getetag", "card:address-data")
 	data, status, err := nc.DoXML("PROPFIND", abPath, body, map[string]string{"Depth": "1"})
 	if err != nil {
@@ -122,17 +155,23 @@ var vcardArgs = map[string]string{
 	"address":      "adr",
 }
 
-// vcardFields collects every optional contact field that was passed. Absent
-// arguments stay absent so that an update never blanks a property nobody asked
-// about.
+// vcardFields collects every optional contact field that was passed. An
+// argument that is absent stays absent, so an update never blanks a property
+// nobody mentioned; an argument passed as an empty string is a deliberate
+// "remove this property" and is carried through as such.
 func vcardFields(req mcp.CallToolRequest) map[string]any {
 	fields := map[string]any{}
+	args := req.GetArguments()
 	for arg, prop := range vcardArgs {
-		v := req.GetString(arg, "")
-		if v == "" {
+		raw, present := args[arg]
+		if !present {
 			continue
 		}
-		if prop == "adr" {
+		v, ok := raw.(string)
+		if !ok {
+			continue
+		}
+		if prop == "adr" && v != "" {
 			v = normalizeADR(v)
 		}
 		fields[prop] = v
@@ -162,7 +201,10 @@ func (s *service) createContact(ctx context.Context, req mcp.CallToolRequest) (*
 	fields["fn"] = req.GetString("full_name", "")
 
 	vcard := dav.BuildVCard(uid, fields)
-	path := fmt.Sprintf("%s/%s/%s.vcf", contactsBasePath(nc), req.GetString("addressbook", ""), uid)
+	path, err := contactPaths(nc, req.GetString("addressbook", ""), uid)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
 	headers := map[string]string{"Content-Type": "text/vcard; charset=utf-8"}
 	_, status, err := nc.DoRaw("PUT", path, []byte(vcard), headers)
 	if err != nil {
@@ -181,7 +223,10 @@ func (s *service) updateContact(ctx context.Context, req mcp.CallToolRequest) (*
 	}
 
 	uid := req.GetString("uid", "")
-	path := fmt.Sprintf("%s/%s/%s.vcf", contactsBasePath(nc), req.GetString("addressbook", ""), uid)
+	path, err := contactPaths(nc, req.GetString("addressbook", ""), uid)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
 
 	data, status, err := nc.DoRaw("GET", path, nil, nil)
 	if err != nil {
@@ -192,6 +237,8 @@ func (s *service) updateContact(ctx context.Context, req mcp.CallToolRequest) (*
 	}
 
 	updates := vcardFields(req)
+	// FN is the one property a vCard must carry, so an empty value is ignored
+	// here rather than treated as a removal.
 	if v := req.GetString("full_name", ""); v != "" {
 		updates["fn"] = v
 	}
@@ -213,7 +260,10 @@ func (s *service) deleteContact(ctx context.Context, req mcp.CallToolRequest) (*
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	path := fmt.Sprintf("%s/%s/%s.vcf", contactsBasePath(nc), req.GetString("addressbook", ""), req.GetString("uid", ""))
+	path, err := contactPaths(nc, req.GetString("addressbook", ""), req.GetString("uid", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
 	_, status, err := nc.DoRaw("DELETE", path, nil, nil)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
@@ -231,6 +281,9 @@ func (s *service) createAddressbook(ctx context.Context, req mcp.CallToolRequest
 	}
 	name := req.GetString("name", "")
 	displayName := req.GetString("display_name", "")
+	if err := pathSegment("name", name); err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
 	path := fmt.Sprintf("%s/%s/", contactsBasePath(nc), name)
 	body := dav.BuildMkcolAddressbookBody(displayName)
 	_, status, err := nc.DoXML("MKCOL", path, body, nil)

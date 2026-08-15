@@ -782,7 +782,7 @@ Create a calendar event.
 | `title` | string | Yes | Event title |
 | `start_datetime` | string | Yes | Start: ISO format `2025-01-15T14:00:00` or date-only `2025-01-15` |
 | `end_datetime` | string | No | End datetime (defaults to 1 hour after start) |
-| `all_day` | boolean | No | All-day event |
+| `all_day` | boolean | No | All-day event (a time given in `start_datetime` is dropped) |
 | `description` | string | No | Event description |
 | `location` | string | No | Event location |
 | `categories` | string | No | Comma-separated categories |
@@ -1095,6 +1095,8 @@ List or manage file shares -- internal shares as well as public links.
 | `public_upload` | boolean | No | Allow uploads into a public link share of a folder |
 | `instance` | string | No | Nextcloud instance name |
 
+On `update`, passing `password`, `expire_date` or `note` as an empty string removes that setting; omitting the argument leaves it unchanged.
+
 **Under the hood:** `/ocs/v2.php/apps/files_sharing/api/v1/shares[/{share_id}]` via the OCS envelope. Responses are reduced to the fields worth reading (`id`, `share_type`, `share_with`, `path`, `permissions`, `url`, `token`, `expiration`, `note`) -- a share object carries around thirty, most of them internal bookkeeping.
 
 ---
@@ -1176,6 +1178,8 @@ Update an existing contact (fetch-modify-put).
 | `instance` | string | No | Nextcloud instance name |
 
 **Under the hood:** Fetches the current `.vcf` file via `GET`, patches the specified vCard properties in the raw text (preserving all unmodified properties), and PUTs the modified content back.
+
+Passing a field as an empty string removes that property; omitting it leaves the property untouched. `full_name` is exempt -- a vCard must carry `FN`. Values are escaped per RFC 6350, so text containing newlines or semicolons cannot inject further properties.
 
 ### nc_contacts_delete
 
