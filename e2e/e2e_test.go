@@ -7,8 +7,9 @@
 //
 // The instance comes from the regular config file, so the credentials never
 // appear in the test, its output, or the shell history. Everything the test
-// creates is named "MCP E2E" and removed again — except that deleting a Deck
-// board is a soft delete, so the test board stays in Deck's trash.
+// creates is named "MCP E2E" and removed again — except where Nextcloud only
+// soft-deletes: a test Deck board stays in Deck's trash, and a test calendar in
+// the calendar trash.
 package e2e
 
 import (
@@ -18,10 +19,12 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
+	"nextcloud-mcp-go/internal/calendar"
 	"nextcloud-mcp-go/internal/contacts"
 	"nextcloud-mcp-go/internal/deck"
 	"nextcloud-mcp-go/internal/files"
@@ -334,6 +337,205 @@ func TestContactsExtraFields(t *testing.T) {
 	if !strings.Contains(listing, "1990-05-17") {
 		t.Error("update dropped a field it was not asked to change")
 	}
+}
+
+// TestDeckBulkCards drives the bulk tool over several cards at once and checks
+// both halves of its contract: every listed card is acted on, and a card that
+// fails is reported without stopping the others.
+func TestDeckBulkCards(t *testing.T) {
+	reg := registry(t)
+	h := tools(t, deck.Tools(reg))
+	boardID, stackID, firstCard := deckCard(t, h, "bulk 1")
+
+	titles := []string{"bulk 1", "bulk 2", "bulk 3"}
+	cardIDs := []any{firstCard}
+	for _, title := range titles[1:] {
+		cardIDs = append(cardIDs, idOf(t, call(t, h, "nc_deck_create_card", map[string]any{
+			"board_id": boardID, "stack_id": stackID, "title": title,
+		})))
+	}
+
+	report := call(t, h, "nc_deck_bulk_cards", map[string]any{
+		"action": "done", "card_ids": cardIDs,
+	})
+	if !strings.Contains(report, "done: 3 of 3 cards") {
+		t.Fatalf("bulk done did not report a clean run:\n%s", report)
+	}
+	for _, id := range cardIDs {
+		card := decodeMap(t, call(t, h, "nc_deck_get_card", map[string]any{
+			"board_id": boardID, "stack_id": stackID, "card_id": id,
+		}))
+		if card["done"] == nil {
+			t.Errorf("card %v has no done timestamp after the bulk call:\n%v", id, card)
+		}
+	}
+
+	// One good ID and one that does not exist: the good one still goes through
+	// and the report names the other.
+	report = call(t, h, "nc_deck_bulk_cards", map[string]any{
+		"action": "undone", "card_ids": []any{cardIDs[0], "999999999"},
+	})
+	if !strings.Contains(report, "undone: 1 of 2 cards") || !strings.Contains(report, "999999999") {
+		t.Fatalf("partial failure was not reported as expected:\n%s", report)
+	}
+	card := decodeMap(t, call(t, h, "nc_deck_get_card", map[string]any{
+		"board_id": boardID, "stack_id": stackID, "card_id": cardIDs[0],
+	}))
+	if card["done"] != nil {
+		t.Errorf("the valid card was not cleared while another entry failed:\n%v", card)
+	}
+
+	report = call(t, h, "nc_deck_bulk_cards", map[string]any{
+		"action": "delete", "card_ids": cardIDs, "board_id": boardID, "stack_id": stackID,
+	})
+	if !strings.Contains(report, "delete: 3 of 3 cards") {
+		t.Fatalf("bulk delete did not report a clean run:\n%s", report)
+	}
+	// Match on the titles: an ID is a bare number and would also match as a
+	// prefix of an unrelated one.
+	listing := call(t, h, "nc_deck_list_cards", map[string]any{"board_id": boardID, "stack_id": stackID})
+	for _, title := range titles {
+		if strings.Contains(listing, title) {
+			t.Errorf("card %q survived the bulk delete:\n%s", title, listing)
+		}
+	}
+}
+
+func TestFilesBulk(t *testing.T) {
+	reg := registry(t)
+	h := tools(t, files.Tools(reg))
+
+	const dir = "MCP-E2E-bulk"
+	const archive = dir + "/archive"
+	call(t, h, "nc_files_mkdir", map[string]any{"path": dir})
+	t.Cleanup(func() { call(t, h, "nc_files_delete", map[string]any{"path": dir}) })
+	call(t, h, "nc_files_mkdir", map[string]any{"path": archive})
+
+	paths := []any{}
+	for _, name := range []string{"one.md", "two.md", "three.md"} {
+		p := dir + "/" + name
+		call(t, h, "nc_files_write", map[string]any{"path": p, "content": "# " + name})
+		paths = append(paths, p)
+	}
+
+	report := call(t, h, "nc_files_bulk", map[string]any{
+		"action": "move", "paths": paths, "destination_dir": archive,
+	})
+	if !strings.Contains(report, "move: 3 of 3 files") {
+		t.Fatalf("bulk move did not report a clean run:\n%s", report)
+	}
+	listing := call(t, h, "nc_files_list", map[string]any{"path": archive})
+	for _, name := range []string{"one.md", "two.md", "three.md"} {
+		if !strings.Contains(listing, name) {
+			t.Errorf("%s did not arrive in %s:\n%s", name, archive, listing)
+		}
+	}
+
+	moved := []any{archive + "/one.md", archive + "/two.md", archive + "/three.md"}
+	report = call(t, h, "nc_files_bulk", map[string]any{"action": "delete", "paths": moved})
+	if !strings.Contains(report, "delete: 3 of 3 files") {
+		t.Fatalf("bulk delete did not report a clean run:\n%s", report)
+	}
+	listing = call(t, h, "nc_files_list", map[string]any{"path": archive})
+	for _, name := range []string{"one.md", "two.md", "three.md"} {
+		if strings.Contains(listing, name) {
+			t.Errorf("%s survived the bulk delete:\n%s", name, listing)
+		}
+	}
+}
+
+func TestNotesBulk(t *testing.T) {
+	reg := registry(t)
+	h := tools(t, notes.Tools(reg))
+
+	noteIDs := []any{}
+	for _, title := range []string{"MCP E2E bulk 1", "MCP E2E bulk 2"} {
+		note := decodeMap(t, call(t, h, "nc_notes_create", map[string]any{
+			"title": title, "content": "created by the e2e test",
+		}))
+		noteIDs = append(noteIDs, jsonNumber(note["id"].(float64)))
+	}
+	t.Cleanup(func() {
+		call(t, h, "nc_notes_bulk", map[string]any{"action": "delete", "note_ids": noteIDs})
+	})
+
+	// The bulk tool fetches each note's etag itself — the caller has none.
+	report := call(t, h, "nc_notes_bulk", map[string]any{
+		"action": "update", "note_ids": noteIDs, "category": "MCP-E2E", "favorite": true,
+	})
+	if !strings.Contains(report, "update: 2 of 2 notes") {
+		t.Fatalf("bulk update did not report a clean run:\n%s", report)
+	}
+	for _, id := range noteIDs {
+		note := decodeMap(t, call(t, h, "nc_notes_get", map[string]any{"note_id": id}))
+		if note["category"] != "MCP-E2E" || note["favorite"] != true {
+			t.Errorf("note %v did not take the bulk update:\n%v", id, note)
+		}
+	}
+}
+
+func TestTasksBulk(t *testing.T) {
+	reg := registry(t)
+	h := tools(t, calendar.Tools(reg))
+
+	// Deleting a calendar is a soft delete: it leaves the listing but stays in
+	// Nextcloud's calendar trash, and its URI stays taken — MKCALENDAR on the
+	// same name answers HTTP 405. So each run gets its own name, and the leftover
+	// ages out of the trash on its own.
+	calName := fmt.Sprintf("mcp-e2e-tasks-%d", time.Now().UnixNano())
+	call(t, h, "nc_calendar_manage", map[string]any{
+		"action": "create", "calendar_name": calName, "display_name": "MCP E2E tasks",
+	})
+	t.Cleanup(func() {
+		call(t, h, "nc_calendar_manage", map[string]any{"action": "delete", "calendar_name": calName})
+	})
+
+	uids := []any{}
+	for _, summary := range []string{"MCP E2E bulk task 1", "MCP E2E bulk task 2"} {
+		uids = append(uids, taskUID(t, call(t, h, "nc_tasks_create", map[string]any{
+			"calendar_name": calName, "summary": summary,
+		})))
+	}
+
+	report := call(t, h, "nc_tasks_bulk", map[string]any{
+		"action": "update", "calendar_name": calName, "task_uids": uids, "status": "COMPLETED",
+	})
+	if !strings.Contains(report, "update: 2 of 2 tasks") {
+		t.Fatalf("bulk update did not report a clean run:\n%s", report)
+	}
+	listing := call(t, h, "nc_tasks_list", map[string]any{
+		"calendar_name": calName, "status_filter": "COMPLETED",
+	})
+	for _, uid := range uids {
+		if !strings.Contains(listing, uid.(string)) {
+			t.Errorf("task %v is not COMPLETED after the bulk update:\n%s", uid, listing)
+		}
+	}
+
+	report = call(t, h, "nc_tasks_bulk", map[string]any{
+		"action": "delete", "calendar_name": calName, "task_uids": uids,
+	})
+	if !strings.Contains(report, "delete: 2 of 2 tasks") {
+		t.Fatalf("bulk delete did not report a clean run:\n%s", report)
+	}
+	if listing := call(t, h, "nc_tasks_list", map[string]any{"calendar_name": calName}); strings.Contains(listing, "MCP E2E bulk task") {
+		t.Errorf("tasks survived the bulk delete:\n%s", listing)
+	}
+}
+
+// taskUID pulls the UID out of nc_tasks_create's confirmation line, which reads
+// "Task created: <summary> (UID: <uid>)".
+func taskUID(t *testing.T, payload string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(payload, "(UID: ")
+	if !ok {
+		t.Fatalf("no UID in response: %s", payload)
+	}
+	uid, _, ok := strings.Cut(rest, ")")
+	if !ok {
+		t.Fatalf("malformed UID in response: %s", payload)
+	}
+	return uid
 }
 
 // withArgs merges per-call arguments onto a base set, so the attachment test
