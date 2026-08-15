@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"time"
@@ -102,6 +103,66 @@ func (c *Client) DoJSON(method, path string, body any) ([]byte, int, error) {
 	}
 
 	return c.do(method, path, reader, headers)
+}
+
+// DoAppJSON talks to an app's *internal* route — the ones behind
+// /index.php/apps/... that back the web UI, as opposed to the /api/ and /ocs/
+// routes meant for clients. Some features live only there; Deck's card done flag
+// is one of them.
+//
+// Those routes are not exempt from CSRF, and a request token is something only
+// the web UI has. The way through is the OCS-APIRequest header: Nextcloud's
+// Request::passesCSRFCheck() returns true as soon as it is present, before it
+// ever looks for a token (server, lib/private/AppFramework/Http/Request.php).
+// The response is a plain JSON body — no OCS envelope, despite the header.
+func (c *Client) DoAppJSON(method, path string, body any) ([]byte, int, error) {
+	headers := map[string]string{
+		"Content-Type":   "application/json",
+		"Accept":         "application/json",
+		"OCS-APIRequest": "true",
+	}
+
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return nil, 0, fmt.Errorf("marshal body: %w", err)
+		}
+		reader = bytes.NewReader(data)
+	}
+
+	return c.do(method, path, reader, headers)
+}
+
+// DoMultipart uploads a single file together with form fields as
+// multipart/form-data — the shape PHP expects for $_FILES, which is how Deck
+// takes card attachments.
+func (c *Client) DoMultipart(method, path string, fields map[string]string, fileField, fileName string, content []byte) ([]byte, int, error) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+
+	for k, v := range fields {
+		if err := w.WriteField(k, v); err != nil {
+			return nil, 0, fmt.Errorf("write field %s: %w", k, err)
+		}
+	}
+	part, err := w.CreateFormFile(fileField, fileName)
+	if err != nil {
+		return nil, 0, fmt.Errorf("create form file: %w", err)
+	}
+	if _, err := part.Write(content); err != nil {
+		return nil, 0, fmt.Errorf("write file content: %w", err)
+	}
+	if err := w.Close(); err != nil {
+		return nil, 0, fmt.Errorf("close multipart writer: %w", err)
+	}
+
+	headers := map[string]string{
+		"Content-Type":   w.FormDataContentType(),
+		"Accept":         "application/json",
+		"OCS-APIRequest": "true",
+	}
+	return c.do(method, path, &buf, headers)
 }
 
 // DoXML sends an XML request body and returns the raw XML response.
