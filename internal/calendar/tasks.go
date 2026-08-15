@@ -10,7 +10,9 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"nextcloud-mcp-go/internal/bulk"
 	"nextcloud-mcp-go/internal/dav"
+	"nextcloud-mcp-go/internal/nextcloud"
 )
 
 func (s *service) listTasks(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -103,23 +105,10 @@ func (s *service) createTask(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	return mcp.NewToolResultText(fmt.Sprintf("Task created: %s (UID: %s)", req.GetString("summary", ""), uid)), nil
 }
 
-func (s *service) updateTask(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	nc, err := s.reg.GetClient(req.GetString("instance", ""))
-	if err != nil {
-		return mcp.NewToolResultError(err.Error()), nil
-	}
-
-	path := fmt.Sprintf("%s/%s/%s.ics", calendarBasePath(nc), req.GetString("calendar_name", ""), req.GetString("task_uid", ""))
-	data, status, err := nc.DoRaw("GET", path, nil, nil)
-	if err != nil {
-		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d fetching task", status)), nil
-	}
-
-	updates := map[string]string{}
-	dueNeedsTZ := false
+// taskUpdates reads the VTODO properties the caller wants changed. dueNeedsTZ
+// reports whether the new DUE carries a TZID that the object has to declare.
+func taskUpdates(nc *nextcloud.Client, req mcp.CallToolRequest) (updates map[string]string, dueNeedsTZ bool) {
+	updates = map[string]string{}
 	if v := req.GetString("summary", ""); v != "" {
 		updates["SUMMARY"] = v
 	}
@@ -150,6 +139,27 @@ func (s *service) updateTask(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	if v := req.GetString("percent_complete", ""); v != "" {
 		updates["PERCENT-COMPLETE"] = v
 	}
+	return updates, dueNeedsTZ
+}
+
+// taskPath builds the object path of a task. The UID has to be free of path
+// separators — it lands in the path of an authenticated request.
+func taskPath(nc *nextcloud.Client, calName, uid string) string {
+	return fmt.Sprintf("%s/%s/%s.ics", calendarBasePath(nc), calName, uid)
+}
+
+// applyTaskUpdate patches a stored VTODO. CalDAV has no partial update, so the
+// object is fetched, the properties are replaced, and the whole thing is
+// written back.
+func applyTaskUpdate(nc *nextcloud.Client, calName, uid string, updates map[string]string, dueNeedsTZ bool) error {
+	path := taskPath(nc, calName, uid)
+	data, status, err := nc.DoRaw("GET", path, nil, nil)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("HTTP %d fetching task", status)
+	}
 
 	updated := dav.UpdateICalComponent(string(data), "VTODO", updates)
 	if dueNeedsTZ {
@@ -158,10 +168,33 @@ func (s *service) updateTask(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	headers := map[string]string{"Content-Type": "text/calendar; charset=utf-8"}
 	_, status, err = nc.DoRaw("PUT", path, []byte(updated), headers)
 	if err != nil {
-		return mcp.NewToolResultError(err.Error()), nil
+		return err
 	}
 	if status != http.StatusNoContent && status != http.StatusOK && status != http.StatusCreated {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d updating task", status)), nil
+		return fmt.Errorf("HTTP %d updating task", status)
+	}
+	return nil
+}
+
+func removeTask(nc *nextcloud.Client, calName, uid string) error {
+	_, status, err := nc.DoRaw("DELETE", taskPath(nc, calName, uid), nil, nil)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusNoContent && status != http.StatusOK {
+		return fmt.Errorf("HTTP %d deleting task", status)
+	}
+	return nil
+}
+
+func (s *service) updateTask(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	updates, dueNeedsTZ := taskUpdates(nc, req)
+	if err := applyTaskUpdate(nc, req.GetString("calendar_name", ""), req.GetString("task_uid", ""), updates, dueNeedsTZ); err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
 	}
 	return mcp.NewToolResultText("Task updated"), nil
 }
@@ -171,15 +204,62 @@ func (s *service) deleteTask(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	path := fmt.Sprintf("%s/%s/%s.ics", calendarBasePath(nc), req.GetString("calendar_name", ""), req.GetString("task_uid", ""))
-	_, status, err := nc.DoRaw("DELETE", path, nil, nil)
+	if err := removeTask(nc, req.GetString("calendar_name", ""), req.GetString("task_uid", "")); err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	return mcp.NewToolResultText("Task deleted"), nil
+}
+
+// bulkTasks runs one action over a list of tasks. The update fields are read
+// once and applied to every task; each task is still fetched and written back
+// individually, because CalDAV has no partial update.
+func (s *service) bulkTasks(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	nc, err := s.reg.GetClient(req.GetString("instance", ""))
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	if status != http.StatusNoContent && status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d deleting task", status)), nil
+
+	action := req.GetString("action", "")
+	if action != "update" && action != "delete" {
+		return mcp.NewToolResultError(fmt.Sprintf("unknown action %q, want update or delete", action)), nil
 	}
-	return mcp.NewToolResultText("Task deleted"), nil
+	calName := req.GetString("calendar_name", "")
+	if err := bulk.SafeSegment("calendar_name", calName); err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	uids, err := bulk.List(req, "task_uids")
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	for _, uid := range uids {
+		if err := bulk.SafeSegment("task_uid", uid); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+	}
+
+	updates, dueNeedsTZ := taskUpdates(nc, req)
+	// Giving every task the same summary is not a useful bulk edit, so the tool
+	// does not offer the field — a stray one is dropped here.
+	delete(updates, "SUMMARY")
+	if action == "update" && len(updates) == 0 {
+		return mcp.NewToolResultError("update needs at least one of status, percent_complete, due, priority, description"), nil
+	}
+
+	res := &bulk.Result{}
+	for _, uid := range uids {
+		var err error
+		if action == "delete" {
+			err = removeTask(nc, calName, uid)
+		} else {
+			err = applyTaskUpdate(nc, calName, uid, updates, dueNeedsTZ)
+		}
+		if err != nil {
+			res.Fail(uid, err.Error())
+			continue
+		}
+		res.OK(uid)
+	}
+	return res.Text(action, "tasks"), nil
 }
 
 func taskTools(s *service, ip mcp.ToolOption) []server.ServerTool {
@@ -249,6 +329,26 @@ func taskTools(s *service, ip mcp.ToolOption) []server.ServerTool {
 				ip,
 			),
 			Handler: s.deleteTask,
+		},
+
+		// ── nc_tasks_bulk ──
+		{
+			Tool: mcp.NewTool("nc_tasks_bulk",
+				mcp.WithDescription("Update or delete many tasks in a single call — the server loops over the UIDs. Best effort: a task that fails does not stop the rest, and the result names the ones that failed"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
+				mcp.WithString("action", mcp.Description("What to do with every listed task"), mcp.Required(), mcp.Enum("update", "delete")),
+				mcp.WithString("calendar_name", mcp.Description("Calendar/task list name (URL slug from nc_calendar_list)"), mcp.Required()),
+				mcp.WithArray("task_uids", mcp.WithStringItems(), mcp.Description("Task UIDs (from nc_tasks_list); a comma-separated string is also accepted. At most 100 per call"), mcp.Required()),
+				mcp.WithString("status", mcp.Description("New status for every task (update): NEEDS-ACTION, IN-PROCESS, COMPLETED, CANCELLED. COMPLETED also sets PERCENT-COMPLETE to 100")),
+				mcp.WithString("percent_complete", mcp.Description("Percent complete 0-100 (update)")),
+				mcp.WithString("due", mcp.Description("New due date, YYYY-MM-DD or ISO datetime (update)")),
+				mcp.WithString("priority", mcp.Description("New priority 1-9 (update)")),
+				mcp.WithString("description", mcp.Description("New description (update)")),
+				ip,
+			),
+			Handler: s.bulkTasks,
 		},
 	}
 }
