@@ -33,7 +33,7 @@ INSTANCES: Multiple Nextcloud instances can be configured (see nc_config_list_in
 CONVENTIONS:
 - Notes: nc_notes_update requires the current etag — call nc_notes_get first. nc_notes_append needs no etag.
 - Calendar/Tasks: 'calendar_name' is the URL slug from nc_calendar_list, not the display name. Task lists are calendars that support VTODO. Dates: 'YYYY-MM-DD' or ISO datetime like '2025-01-15T14:00:00' (server-local time).
-- Deck: hierarchy is board > stack > card. Discover IDs via nc_deck_list_boards, then nc_deck_list_stacks, then nc_deck_list_cards.
+- Deck: hierarchy is board > stack > card. Discover IDs via nc_deck_list_boards, then nc_deck_list_stacks, then nc_deck_list_cards. Marking a card done is a separate tool (nc_deck_set_card_done), not a field of nc_deck_update_card.
 - Talk: 'token' identifies a conversation; get it from nc_talk_list_conversations.
 - Files: paths are relative to the user's files root, e.g. 'Documents/report.md'.
 - Contacts: 'addressbook' is the URI slug from nc_contacts_list_addressbooks (usually 'contacts').

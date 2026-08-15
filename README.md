@@ -92,18 +92,18 @@ The container stores config at `/data/config.json`. Mount a host directory to pe
 
 ## MCP Tools
 
-The server exposes 76 tools across 9 domains.
+The server exposes 80 tools across 9 domains.
 Every tool accepts an optional `instance` parameter to target a specific Nextcloud instance (defaults to the configured default).
 
 | Domain | Tools | Nextcloud API |
 |--------|-------|---------------|
 | Config | 4 | Local config file |
 | Notes | 8 | Notes REST API |
-| Deck | 25 | Deck REST API |
+| Deck | 28 | Deck REST API + OCS (comments) |
 | Talk | 8 | OCS Spreed API v4 |
 | Calendar | 10 | CalDAV |
 | Tasks | 4 | CalDAV (VTODO) |
-| Files | 8 | WebDAV |
+| Files | 9 | WebDAV + OCS Sharing API |
 | Contacts | 6 | CardDAV |
 | Search | 3 | OCS Unified Search |
 

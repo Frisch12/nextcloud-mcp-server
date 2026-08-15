@@ -27,9 +27,13 @@ Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck
 ## Current State
 
 - All tool groups implemented across 9 internal packages
-- All 76 tools registered globally and always listed (lazy loading removed 2026-08-09)
+- All 80 tools registered globally and always listed (lazy loading removed 2026-08-09)
 - Stateful HTTP MCP server on port 8080
-- Documentation updated for global tool registration
+- CRUD tool groups are bundled behind an `action` parameter (`nc_deck_card_comments`,
+  `nc_deck_card_attachments`, `nc_files_shares`) — every tool definition costs context in
+  every client's `tools/list`, so four actions share one tool instead of four
+- `e2e/` holds a build-tagged live test suite (`go test -tags e2e ./e2e/`) that drives the
+  real tool handlers against the configured instance
 
 ## API Gotchas (verified against Nextcloud 33.0.5)
 
@@ -41,6 +45,21 @@ Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck
   `$stackId` and Nextcloud lets the URL segment win over the request body, so passing the
   source stack answers 200 while the card never moves. Deck's OCS routes (which omit the
   stack) are not available on this instance.
+- **Deck's REST API cannot set the card done flag.** `CardApiController::update()` has no
+  `done` parameter; the flag lives only on the internal routes
+  `PUT /index.php/apps/deck/cards/{id}/done|undone`, which take the card ID alone.
+- **Internal app routes are reachable with the `OCS-APIRequest` header.** They are not
+  CSRF-exempt, but `Request::passesCSRFCheck()` (server, `AppFramework/Http/Request.php`)
+  returns true as soon as that header is present, before it looks for a token. That is
+  what `Client.DoAppJSON` sends; without it these routes answer HTTP 412.
+- **Deck attachments need API v1.1 and a `data` field.** v1.0 filters `type=file` out of
+  the listing and its routes carry no type segment. The upload is `multipart/form-data`
+  with `type`, `data` (the file name) and the file under `file` — `data` looks redundant
+  next to the upload, but `create(int $cardId, string $type, ?string $data)` has no
+  default on the nullable parameter, so PHP treats it as required and the dispatcher
+  answers a missing one with an empty HTTP 400.
+- **Deck card comments live on OCS routes**, not under `/api/v1.0`:
+  `/ocs/v2.php/apps/deck/api/v1.0/cards/{cardId}/comments`.
 - **Deck board deletion is a soft delete** — `deletedAt` is set, the board stays in the
   API listing but answers 403 on access. Filter it out; permanent removal is not exposed
   via the API.
@@ -68,7 +87,15 @@ Nextcloud MCP server written in Go. Exposes Nextcloud functionality (Notes, Deck
 
 ## Next Steps
 
-- Extend unit tests beyond `internal/dav` and `internal/nextcloud`
+- **Talk is the largest remaining gap.** Only conversations, chat messages and adding a
+  participant are covered. Missing: participant listing/removal, moderator roles,
+  reactions, polls, read markers, message search, conversation settings (description,
+  password, lobby), sharing a file into a chat, call control.
+- Smaller known gaps: Notes settings (`GET/PUT /settings`), Deck board ACL/sharing and
+  board update, calendar sharing and subscriptions, task subtasks (`RELATED-TO`),
+  contact groups and address book deletion, Files trashbin/versions/tags.
+- Extend unit tests to `internal/calendar`, `internal/notes`, `internal/talk`,
+  `internal/search`
 
 ## Known Issues
 

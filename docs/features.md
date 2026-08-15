@@ -72,7 +72,7 @@ Set the default Nextcloud instance.
 
 ---
 
-## Notes
+## Notes (8 tools)
 
 **Required app:** [Notes](https://apps.nextcloud.com/apps/notes)
 **Required permissions:** Read/write access to notes for the configured user.
@@ -87,7 +87,7 @@ List all notes with compact metadata.
 |-----------|------|----------|-------------|
 | `instance` | string | No | Nextcloud instance name (uses default if omitted) |
 
-**Under the hood:** `GET /apps/notes/api/v1/notes`. Returns only `id`, `title`, `category`, and `modified` fields per note (strips content for compact output).
+**Under the hood:** `GET /apps/notes/api/v1/notes`. Returns only `id`, `title`, `category`, `favorite`, and `modified` fields per note (strips content for compact output).
 
 ### nc_notes_get
 
@@ -109,6 +109,7 @@ Create a new note.
 | `title` | string | Yes | Note title |
 | `content` | string | Yes | Note content (Markdown) |
 | `category` | string | No | Note category (folder) |
+| `favorite` | boolean | No | Mark the note as a favorite |
 | `instance` | string | No | Nextcloud instance name |
 
 **Under the hood:** `POST /apps/notes/api/v1/notes` with JSON body.
@@ -124,6 +125,7 @@ Update an existing note with optimistic locking.
 | `title` | string | No | New title (omit to keep current) |
 | `content` | string | No | New content (omit to keep current) |
 | `category` | string | No | New category (omit to keep current) |
+| `favorite` | boolean | No | Mark or unmark as favorite (omit to keep current) |
 | `instance` | string | No | Nextcloud instance name |
 
 **Under the hood:** `PUT /apps/notes/api/v1/notes/{note_id}` with `If-Match` header set to the quoted ETag. Returns HTTP 412 if the note was modified by someone else since the ETag was obtained.
@@ -178,7 +180,7 @@ Get a specific attachment from a note.
 
 ---
 
-## Deck (25 tools)
+## Deck (28 tools)
 
 **Required app:** [Deck](https://apps.nextcloud.com/apps/deck)
 **Required permissions:** Board member or owner permissions (varies per operation).
@@ -334,10 +336,14 @@ Create a new card in a stack.
 | `title` | string | Yes | Card title |
 | `description` | string | No | Card description (Markdown) |
 | `duedate` | string | No | Due date (ISO-8601) |
+| `startdate` | string | No | Start date (ISO-8601) |
+| `color` | string | No | Hex color without `#` (e.g. `31CC7C`) |
+| `labels` | string | No | Comma-separated label IDs to attach right away |
+| `users` | string | No | Comma-separated user IDs to assign right away |
 | `order` | string | No | Sort order |
 | `instance` | string | No | Nextcloud instance name |
 
-**Under the hood:** `POST /apps/deck/api/v1.0/boards/{board_id}/stacks/{stack_id}/cards`. Sets `type: "plain"` and `order: 999` as defaults.
+**Under the hood:** `POST /apps/deck/api/v1.0/boards/{board_id}/stacks/{stack_id}/cards`. Sets `type: "plain"` and `order: 999` as defaults. `labels` are sent as JSON numbers -- Deck ignores IDs that arrive as strings.
 
 #### nc_deck_update_card
 
@@ -351,10 +357,23 @@ Update a card's properties.
 | `title` | string | No | New title |
 | `description` | string | No | New description |
 | `duedate` | string | No | New due date (ISO-8601) |
+| `startdate` | string | No | New start date (ISO-8601) |
 | `order` | string | No | New sort order |
 | `instance` | string | No | Nextcloud instance name |
 
-**Under the hood:** `PUT /apps/deck/api/v1.0/boards/{board_id}/stacks/{stack_id}/cards/{card_id}`.
+**Under the hood:** `PUT /apps/deck/api/v1.0/boards/{board_id}/stacks/{stack_id}/cards/{card_id}`. The done flag is **not** part of this API -- `CardApiController::update()` has no `done` parameter. Use `nc_deck_set_card_done`.
+
+#### nc_deck_set_card_done
+
+Mark a card as done or clear the flag.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `card_id` | string | Yes | Card ID |
+| `done` | boolean | Yes | `true` marks the card done, `false` clears it |
+| `instance` | string | No | Nextcloud instance name |
+
+**Under the hood:** `PUT /index.php/apps/deck/cards/{card_id}/done` or `/undone` -- Deck's *internal* routes, which take the card ID alone with no board or stack. These routes are not CSRF-exempt; the request passes because Nextcloud's `Request::passesCSRFCheck()` returns true as soon as the `OCS-APIRequest` header is present. Returns the updated card, whose `done` field carries the completion timestamp.
 
 #### nc_deck_delete_card
 
@@ -409,6 +428,44 @@ Move a card to a different stack or position.
 | `instance` | string | No | Nextcloud instance name |
 
 **Under the hood:** `PUT /apps/deck/api/v1.0/boards/{board_id}/stacks/{target_stack_id}/cards/{card_id}/reorder` with `stackId` and `order` body. The **target** stack goes into the path: the handler binds `$stackId` from the route and Nextcloud lets the URL segment win over the body, so passing the source stack answers HTTP 200 while the card never moves. Returns the cards whose order changed.
+
+### Comments and Attachments
+
+#### nc_deck_card_comments
+
+Read or manage the comments of a card. One tool, four actions.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | string | Yes | `list`, `create`, `update`, or `delete` |
+| `card_id` | string | Yes | Card ID |
+| `message` | string | For create/update | Comment text |
+| `comment_id` | string | For update/delete | Comment ID |
+| `parent_id` | string | No | Comment ID to reply to (create) |
+| `limit` | string | No | Max comments to return (list, default 20) |
+| `offset` | string | No | Offset into the comment list (list) |
+| `instance` | string | No | Nextcloud instance name |
+
+**Under the hood:** `/ocs/v2.php/apps/deck/api/v1.0/cards/{card_id}/comments[/{comment_id}]`. Comments are the one part of Deck that lives on OCS routes rather than the `/api/v1.0` REST tree, so responses arrive inside the OCS envelope.
+
+#### nc_deck_card_attachments
+
+Read or manage the attachments of a card.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | string | Yes | `list`, `upload`, `download`, or `delete` |
+| `board_id` | string | Yes | Board ID |
+| `stack_id` | string | Yes | Stack ID |
+| `card_id` | string | Yes | Card ID |
+| `filename` | string | For upload | File name |
+| `content` | string | For upload | File content (text, or base64 with `content_type` ending in `;base64`) |
+| `content_type` | string | No | MIME type; add `;base64` for binary content |
+| `attachment_id` | string | For download/delete | Attachment ID from `list` |
+| `attachment_type` | string | No | `deck_file` (default) or `file` for attachments stored in the Files app |
+| `instance` | string | No | Nextcloud instance name |
+
+**Under the hood:** `/apps/deck/api/v1.1/boards/{board_id}/stacks/{stack_id}/cards/{card_id}/attachments[/{type}/{attachment_id}]`. API **v1.1**, not v1.0: v1.0 filters `type=file` out of the listing and its routes carry no type segment. Uploads go as `multipart/form-data` with the fields `type` and `data` plus the file under `file` -- `data` looks redundant next to the upload but is a required parameter, and omitting it answers an empty HTTP 400. Uploading a name that already exists answers HTTP 409 with the existing attachment.
 
 ### Labels
 
@@ -911,7 +968,7 @@ Delete a task.
 
 ---
 
-## Files (8 tools)
+## Files (9 tools)
 
 **Required app:** None (WebDAV is a Nextcloud core feature).
 **Required permissions:** File read/write permissions for the configured user. Individual file/folder permissions (shares, group folders) are enforced by Nextcloud.
@@ -1018,6 +1075,28 @@ At least one search condition is required.
 
 **Under the hood:** `SEARCH /remote.php/dav/` with a WebDAV SEARCH XML body, scoped to `/files/{username}/{scope}`. Nextcloud registers the SEARCH plugin on the dav endpoint only; against `/remote.php/webdav` it answers HTTP 501. Conditions are combined with `<d:and>` when multiple are specified. Search runs server-side.
 
+### nc_files_shares
+
+List or manage file shares -- internal shares as well as public links.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | string | Yes | `list`, `create`, `update`, or `delete` |
+| `path` | string | For create | File or folder path; filters the listing |
+| `share_type` | string | For create | `0`=user, `1`=group, `3`=public link, `4`=email, `7`=circle, `10`=Talk conversation |
+| `share_with` | string | For create | User ID, group ID or email; omit for a public link |
+| `permissions` | string | No | Bits: `1`=read, `2`=update, `4`=create, `8`=delete, `16`=share, `31`=all |
+| `password` | string | No | Password protection for a public link |
+| `expire_date` | string | No | Expiry date (`YYYY-MM-DD`) |
+| `note` | string | No | Note shown to the recipient |
+| `share_id` | string | For update/delete | Share ID; with `list` it reads a single share |
+| `reshares` | boolean | No | List: include shares created by other users |
+| `subfiles` | boolean | No | List: include shares inside the given folder |
+| `public_upload` | boolean | No | Allow uploads into a public link share of a folder |
+| `instance` | string | No | Nextcloud instance name |
+
+**Under the hood:** `/ocs/v2.php/apps/files_sharing/api/v1/shares[/{share_id}]` via the OCS envelope. Responses are reduced to the fields worth reading (`id`, `share_type`, `share_with`, `path`, `permissions`, `url`, `token`, `expiration`, `note`) -- a share object carries around thirty, most of them internal bookkeeping.
+
 ---
 
 ## Contacts
@@ -1066,9 +1145,15 @@ Create a new contact.
 | `organization` | string | No | Organization |
 | `title` | string | No | Job title |
 | `note` | string | No | Note |
+| `address` | string | No | Postal address (see note below) |
+| `birthday` | string | No | Birthday (`YYYY-MM-DD`) |
+| `url` | string | No | Website URL |
+| `nickname` | string | No | Nickname |
 | `instance` | string | No | Nextcloud instance name |
 
 **Under the hood:** Builds a vCard 4.0 with the provided fields and PUTs it as `text/vcard` to `/{addressbook}/{uid}.vcf`.
+
+`address` maps to vCard's seven-part `ADR` value. Plain text is placed in the street component (`;;<value>;;;;`), because written as-is it would land in the post office box field and render as a stray line above the address. Pass the full form for control over every component: `pobox;extended;street;city;region;postcode;country`.
 
 ### nc_contacts_update
 
@@ -1084,6 +1169,10 @@ Update an existing contact (fetch-modify-put).
 | `organization` | string | No | New organization |
 | `title` | string | No | New job title |
 | `note` | string | No | New note |
+| `address` | string | No | New postal address (same format as in `nc_contacts_create`) |
+| `birthday` | string | No | New birthday (`YYYY-MM-DD`) |
+| `url` | string | No | New website URL |
+| `nickname` | string | No | New nickname |
 | `instance` | string | No | Nextcloud instance name |
 
 **Under the hood:** Fetches the current `.vcf` file via `GET`, patches the specified vCard properties in the raw text (preserving all unmodified properties), and PUTs the modified content back.
