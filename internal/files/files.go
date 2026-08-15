@@ -387,5 +387,11 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 			),
 			Handler: s.search,
 		},
+
+		// ── nc_files_shares ──
+		{
+			Tool:    shareTool(ip),
+			Handler: s.shares,
+		},
 	}
 }
