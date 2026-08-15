@@ -108,30 +108,58 @@ func (s *service) listContacts(ctx context.Context, req mcp.CallToolRequest) (*m
 	return mcp.NewToolResultText(string(out)), nil
 }
 
+// vcardArgs maps the optional tool arguments onto the vCard property names that
+// dav.BuildVCard and dav.UpdateVCard expect.
+var vcardArgs = map[string]string{
+	"email":        "email",
+	"phone":        "tel",
+	"organization": "org",
+	"title":        "title",
+	"note":         "note",
+	"birthday":     "bday",
+	"url":          "url",
+	"nickname":     "nickname",
+	"address":      "adr",
+}
+
+// vcardFields collects every optional contact field that was passed. Absent
+// arguments stay absent so that an update never blanks a property nobody asked
+// about.
+func vcardFields(req mcp.CallToolRequest) map[string]any {
+	fields := map[string]any{}
+	for arg, prop := range vcardArgs {
+		v := req.GetString(arg, "")
+		if v == "" {
+			continue
+		}
+		if prop == "adr" {
+			v = normalizeADR(v)
+		}
+		fields[prop] = v
+	}
+	return fields
+}
+
+// normalizeADR puts a plain address into the street component of vCard's
+// seven-part ADR value. Written as-is it would land in the post office box
+// field, where clients render it as a stray line above the actual address.
+// A value that already carries semicolons is taken to be structured and passes
+// through untouched.
+func normalizeADR(v string) string {
+	if strings.Contains(v, ";") {
+		return v
+	}
+	return ";;" + v + ";;;;"
+}
+
 func (s *service) createContact(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	nc, err := s.reg.GetClient(req.GetString("instance", ""))
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 	uid := req.GetString("uid", "")
-	fields := map[string]any{
-		"fn": req.GetString("full_name", ""),
-	}
-	if v := req.GetString("email", ""); v != "" {
-		fields["email"] = v
-	}
-	if v := req.GetString("phone", ""); v != "" {
-		fields["tel"] = v
-	}
-	if v := req.GetString("organization", ""); v != "" {
-		fields["org"] = v
-	}
-	if v := req.GetString("title", ""); v != "" {
-		fields["title"] = v
-	}
-	if v := req.GetString("note", ""); v != "" {
-		fields["note"] = v
-	}
+	fields := vcardFields(req)
+	fields["fn"] = req.GetString("full_name", "")
 
 	vcard := dav.BuildVCard(uid, fields)
 	path := fmt.Sprintf("%s/%s/%s.vcf", contactsBasePath(nc), req.GetString("addressbook", ""), uid)
@@ -163,24 +191,9 @@ func (s *service) updateContact(ctx context.Context, req mcp.CallToolRequest) (*
 		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d fetching contact", status)), nil
 	}
 
-	updates := map[string]any{}
+	updates := vcardFields(req)
 	if v := req.GetString("full_name", ""); v != "" {
 		updates["fn"] = v
-	}
-	if v := req.GetString("email", ""); v != "" {
-		updates["email"] = v
-	}
-	if v := req.GetString("phone", ""); v != "" {
-		updates["tel"] = v
-	}
-	if v := req.GetString("organization", ""); v != "" {
-		updates["org"] = v
-	}
-	if v := req.GetString("title", ""); v != "" {
-		updates["title"] = v
-	}
-	if v := req.GetString("note", ""); v != "" {
-		updates["note"] = v
 	}
 
 	updated := dav.UpdateVCard(string(data), updates)
@@ -277,6 +290,10 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithString("organization", mcp.Description("Organization")),
 				mcp.WithString("title", mcp.Description("Job title")),
 				mcp.WithString("note", mcp.Description("Note")),
+				mcp.WithString("address", mcp.Description("Postal address. Plain text becomes the street component; pass vCard's 7-part form for full control: 'pobox;extended;street;city;region;postcode;country'")),
+				mcp.WithString("birthday", mcp.Description("Birthday (YYYY-MM-DD)")),
+				mcp.WithString("url", mcp.Description("Website URL")),
+				mcp.WithString("nickname", mcp.Description("Nickname")),
 				ip,
 			),
 			Handler: s.createContact,
@@ -297,6 +314,10 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithString("organization", mcp.Description("New organization")),
 				mcp.WithString("title", mcp.Description("New job title")),
 				mcp.WithString("note", mcp.Description("New note")),
+				mcp.WithString("address", mcp.Description("New postal address. Plain text becomes the street component; pass vCard's 7-part form for full control: 'pobox;extended;street;city;region;postcode;country'")),
+				mcp.WithString("birthday", mcp.Description("New birthday (YYYY-MM-DD)")),
+				mcp.WithString("url", mcp.Description("New website URL")),
+				mcp.WithString("nickname", mcp.Description("New nickname")),
 				ip,
 			),
 			Handler: s.updateContact,

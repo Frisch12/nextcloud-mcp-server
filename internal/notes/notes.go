@@ -19,6 +19,15 @@ type service struct {
 	reg *nextcloud.Registry
 }
 
+// setFavorite copies the favorite flag into a request body, but only when the
+// caller actually passed it — writing a default false would silently unstar a
+// note on every unrelated edit.
+func setFavorite(req mcp.CallToolRequest, body map[string]any) {
+	if v, ok := req.GetArguments()["favorite"].(bool); ok {
+		body["favorite"] = v
+	}
+}
+
 func (s *service) list(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	nc, err := s.reg.GetClient(req.GetString("instance", ""))
 	if err != nil {
@@ -44,6 +53,7 @@ func (s *service) list(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallT
 			"id":       n["id"],
 			"title":    n["title"],
 			"category": n["category"],
+			"favorite": n["favorite"],
 			"modified": n["modified"],
 		}
 	}
@@ -82,13 +92,14 @@ func (s *service) create(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 
-	body := map[string]string{
+	body := map[string]any{
 		"title":   req.GetString("title", ""),
 		"content": req.GetString("content", ""),
 	}
 	if cat := req.GetString("category", ""); cat != "" {
 		body["category"] = cat
 	}
+	setFavorite(req, body)
 
 	data, status, err := nc.DoJSON("POST", notesAPI, body)
 	if err != nil {
@@ -113,7 +124,7 @@ func (s *service) update(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 	noteID := req.GetString("note_id", "")
 	etag := req.GetString("etag", "")
 
-	body := map[string]string{}
+	body := map[string]any{}
 	if v := req.GetString("title", ""); v != "" {
 		body["title"] = v
 	}
@@ -123,6 +134,7 @@ func (s *service) update(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 	if v := req.GetString("category", ""); v != "" {
 		body["category"] = v
 	}
+	setFavorite(req, body)
 
 	bodyData, _ := json.Marshal(body)
 	headers := map[string]string{
@@ -315,6 +327,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithString("title", mcp.Description("Note title"), mcp.Required()),
 				mcp.WithString("content", mcp.Description("Note content (markdown)"), mcp.Required()),
 				mcp.WithString("category", mcp.Description("Category (folder-like grouping, e.g. 'Work')")),
+				mcp.WithBoolean("favorite", mcp.Description("Mark the note as a favorite")),
 				ip,
 			),
 			Handler: s.create,
@@ -330,6 +343,7 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 				mcp.WithString("title", mcp.Description("New title")),
 				mcp.WithString("content", mcp.Description("New content")),
 				mcp.WithString("category", mcp.Description("New category")),
+				mcp.WithBoolean("favorite", mcp.Description("Mark or unmark the note as a favorite")),
 				ip,
 			),
 			Handler: s.update,
