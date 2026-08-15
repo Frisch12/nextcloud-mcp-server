@@ -149,13 +149,8 @@ func (s *service) remove(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	fullPath := webdavPath + "/" + strings.TrimPrefix(req.GetString("path", ""), "/")
-	_, status, err := nc.DoRaw("DELETE", fullPath, nil, nil)
-	if err != nil {
+	if err := removePath(nc, req.GetString("path", "")); err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status != http.StatusNoContent && status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d deleting", status)), nil
 	}
 	return mcp.NewToolResultText(fmt.Sprintf("Deleted: %s", req.GetString("path", ""))), nil
 }
@@ -165,19 +160,9 @@ func (s *service) move(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallT
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	src := webdavPath + "/" + strings.TrimPrefix(req.GetString("source_path", ""), "/")
-	dst := nc.BaseURL() + webdavPath + "/" + strings.TrimPrefix(req.GetString("destination_path", ""), "/")
-	overwrite := "F"
-	if v, ok := req.GetArguments()["overwrite"].(bool); ok && v {
-		overwrite = "T"
-	}
-	headers := map[string]string{"Destination": dst, "Overwrite": overwrite}
-	_, status, err := nc.DoRaw("MOVE", src, nil, headers)
-	if err != nil {
+	overwrite, _ := req.GetArguments()["overwrite"].(bool)
+	if err := transferPath(nc, "MOVE", req.GetString("source_path", ""), req.GetString("destination_path", ""), overwrite); err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status != http.StatusCreated && status != http.StatusNoContent && status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d moving", status)), nil
 	}
 	return mcp.NewToolResultText(fmt.Sprintf("Moved: %s -> %s", req.GetString("source_path", ""), req.GetString("destination_path", ""))), nil
 }
@@ -187,19 +172,9 @@ func (s *service) copyFile(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	src := webdavPath + "/" + strings.TrimPrefix(req.GetString("source_path", ""), "/")
-	dst := nc.BaseURL() + webdavPath + "/" + strings.TrimPrefix(req.GetString("destination_path", ""), "/")
-	overwrite := "F"
-	if v, ok := req.GetArguments()["overwrite"].(bool); ok && v {
-		overwrite = "T"
-	}
-	headers := map[string]string{"Destination": dst, "Overwrite": overwrite}
-	_, status, err := nc.DoRaw("COPY", src, nil, headers)
-	if err != nil {
+	overwrite, _ := req.GetArguments()["overwrite"].(bool)
+	if err := transferPath(nc, "COPY", req.GetString("source_path", ""), req.GetString("destination_path", ""), overwrite); err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status != http.StatusCreated && status != http.StatusNoContent && status != http.StatusOK {
-		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d copying", status)), nil
 	}
 	return mcp.NewToolResultText(fmt.Sprintf("Copied: %s -> %s", req.GetString("source_path", ""), req.GetString("destination_path", ""))), nil
 }
@@ -392,6 +367,22 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 		{
 			Tool:    shareTool(ip),
 			Handler: s.shares,
+		},
+
+		// ── nc_files_bulk ──
+		{
+			Tool: mcp.NewTool("nc_files_bulk",
+				mcp.WithDescription("Delete, move or copy many files in a single call — the server loops over the paths. move and copy keep each file's name and only change its directory. Best effort: a file that fails does not stop the rest, and the result names the ones that failed"),
+				mcp.WithReadOnlyHintAnnotation(false),
+				mcp.WithDestructiveHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(true),
+				mcp.WithString("action", mcp.Description("What to do with every listed path"), mcp.Required(), mcp.Enum("delete", "move", "copy")),
+				mcp.WithArray("paths", mcp.WithStringItems(), mcp.Description("Paths relative to the files root, e.g. 'Documents/report.md'. At most 100 per call. Pass an array — a comma-separated string works too, but file names may contain commas"), mcp.Required()),
+				mcp.WithString("destination_dir", mcp.Description("Target directory (move, copy); it has to exist already")),
+				mcp.WithBoolean("overwrite", mcp.Description("Overwrite existing files at the destination (move, copy; default false)")),
+				ip,
+			),
+			Handler: s.bulkFiles,
 		},
 	}
 }
