@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -28,16 +29,32 @@ func (s *service) cardAttachments(ctx context.Context, req mcp.CallToolRequest) 
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	boardID := req.GetString("board_id", "")
-	stackID := req.GetString("stack_id", "")
-	cardID := req.GetString("card_id", "")
-	if boardID == "" || stackID == "" || cardID == "" {
-		return mcp.NewToolResultError("board_id, stack_id and card_id are required"), nil
+	// These IDs are pasted into the path of an authenticated request, so each
+	// one is parsed as a number: a value carrying "/" or ".." would otherwise
+	// redirect the call to a different endpoint.
+	ids := map[string]int{}
+	for _, name := range []string{"board_id", "stack_id", "card_id"} {
+		v, err := atoiArg(req.GetString(name, ""))
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("%s must be numeric: %v", name, err)), nil
+		}
+		ids[name] = v
 	}
-	base := fmt.Sprintf("%s/boards/%s/stacks/%s/cards/%s/attachments", deckAttachmentAPI, boardID, stackID, cardID)
+	base := fmt.Sprintf("%s/boards/%d/stacks/%d/cards/%d/attachments",
+		deckAttachmentAPI, ids["board_id"], ids["stack_id"], ids["card_id"])
 
 	attachmentType := req.GetString("attachment_type", defaultAttachmentType)
-	attachmentID := req.GetString("attachment_id", "")
+	if attachmentType != "deck_file" && attachmentType != "file" {
+		return mcp.NewToolResultError("attachment_type must be 'deck_file' or 'file'"), nil
+	}
+	attachmentID := ""
+	if v := req.GetString("attachment_id", ""); v != "" {
+		id, err := atoiArg(v)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("attachment_id must be numeric: %v", err)), nil
+		}
+		attachmentID = strconv.Itoa(id)
+	}
 
 	switch req.GetString("action", "") {
 	case "list":
@@ -49,7 +66,9 @@ func (s *service) cardAttachments(ctx context.Context, req mcp.CallToolRequest) 
 			return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
 		}
 		var list any
-		json.Unmarshal(data, &list)
+		if err := json.Unmarshal(data, &list); err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("parse attachments: %v", err)), nil
+		}
 		out, _ := json.MarshalIndent(list, "", "  ")
 		return mcp.NewToolResultText(string(out)), nil
 
@@ -75,7 +94,9 @@ func (s *service) cardAttachments(ctx context.Context, req mcp.CallToolRequest) 
 			return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
 		}
 		var attachment any
-		json.Unmarshal(data, &attachment)
+		if err := json.Unmarshal(data, &attachment); err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("parse attachment: %v", err)), nil
+		}
 		out, _ := json.MarshalIndent(attachment, "", "  ")
 		return mcp.NewToolResultText(string(out)), nil
 

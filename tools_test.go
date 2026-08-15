@@ -6,26 +6,14 @@ import (
 
 	"github.com/mark3labs/mcp-go/server"
 
-	"nextcloud-mcp-go/internal/calendar"
-	"nextcloud-mcp-go/internal/contacts"
-	"nextcloud-mcp-go/internal/deck"
-	"nextcloud-mcp-go/internal/files"
 	"nextcloud-mcp-go/internal/nextcloud"
-	"nextcloud-mcp-go/internal/notes"
-	"nextcloud-mcp-go/internal/search"
-	"nextcloud-mcp-go/internal/talk"
 )
 
+// allTools goes through the same function main uses to register them, so a
+// domain missing from the server cannot pass these tests.
 func allTools() []server.ServerTool {
 	reg := nextcloud.NewRegistry("", &nextcloud.Config{Instances: map[string]nextcloud.InstanceConfig{}})
-	var tools []server.ServerTool
-	for _, set := range [][]server.ServerTool{
-		notes.Tools(reg), deck.Tools(reg), talk.Tools(reg), search.Tools(reg),
-		calendar.Tools(reg), files.Tools(reg), contacts.Tools(reg),
-	} {
-		tools = append(tools, set...)
-	}
-	return tools
+	return domainTools(reg)
 }
 
 // Every domain tool has to accept an instance argument, otherwise it silently

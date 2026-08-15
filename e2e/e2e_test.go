@@ -252,6 +252,13 @@ func TestFilesShares(t *testing.T) {
 		t.Fatalf("share %s missing from listing:\n%s", shareID, listing)
 	}
 
+	// Reading a single share goes to /shares/{id}, whose payload shape differs
+	// from the collection endpoint — a decoder written for one breaks the other.
+	single := call(t, h, "nc_files_shares", map[string]any{"action": "list", "share_id": shareID})
+	if !strings.Contains(single, shareID) {
+		t.Fatalf("reading share %s by id did not return it:\n%s", shareID, single)
+	}
+
 	call(t, h, "nc_files_shares", map[string]any{"action": "delete", "share_id": shareID})
 	listing = call(t, h, "nc_files_shares", map[string]any{"action": "list", "path": path})
 	if strings.Contains(listing, shareID) {

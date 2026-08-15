@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
 
 	"github.com/mark3labs/mcp-go/mcp"
 
@@ -15,11 +16,11 @@ import (
 // the /api/v1.0 REST tree, so they go through DoOCS and its envelope.
 const deckCommentsAPI = "/ocs/v2.php/apps/deck/api/v1.0/cards"
 
-func commentPath(cardID string, commentID string) string {
+func commentPath(cardID int, commentID string) string {
 	if commentID == "" {
-		return fmt.Sprintf("%s/%s/comments", deckCommentsAPI, cardID)
+		return fmt.Sprintf("%s/%d/comments", deckCommentsAPI, cardID)
 	}
-	return fmt.Sprintf("%s/%s/comments/%s", deckCommentsAPI, cardID, commentID)
+	return fmt.Sprintf("%s/%d/comments/%s", deckCommentsAPI, cardID, commentID)
 }
 
 func (s *service) cardComments(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -27,11 +28,21 @@ func (s *service) cardComments(ctx context.Context, req mcp.CallToolRequest) (*m
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	cardID := req.GetString("card_id", "")
-	if cardID == "" {
-		return mcp.NewToolResultError("card_id is required"), nil
+	// IDs go into the path of an authenticated request, so they are parsed as
+	// numbers rather than pasted in: a value carrying "/" or ".." would
+	// otherwise point the call at a different endpoint entirely.
+	cardID, err := atoiArg(req.GetString("card_id", ""))
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("card_id must be numeric: %v", err)), nil
 	}
-	commentID := req.GetString("comment_id", "")
+	commentID := ""
+	if v := req.GetString("comment_id", ""); v != "" {
+		id, err := atoiArg(v)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("comment_id must be numeric: %v", err)), nil
+		}
+		commentID = strconv.Itoa(id)
+	}
 	message := req.GetString("message", "")
 
 	switch req.GetString("action", "") {
@@ -89,7 +100,9 @@ func ocsResult(nc *nextcloud.Client, method, path string, body any) (*mcp.CallTo
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 	var payload any
-	json.Unmarshal(data, &payload)
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("parse response: %v", err)), nil
+	}
 	out, _ := json.MarshalIndent(payload, "", "  ")
 	return mcp.NewToolResultText(string(out)), nil
 }

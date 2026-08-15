@@ -41,7 +41,17 @@ func (s *service) shares(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	shareID := req.GetString("share_id", "")
+	// share_id lands in the path of an authenticated request, so it is parsed as
+	// a number instead of being pasted in: a value carrying "/" or ".." would
+	// otherwise point the call at a different endpoint.
+	shareID := ""
+	if v := req.GetString("share_id", ""); v != "" {
+		id, err := atoiArg(v)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("share_id must be numeric: %v", err)), nil
+		}
+		shareID = strconv.Itoa(id)
+	}
 
 	switch req.GetString("action", "") {
 	case "list":
@@ -177,7 +187,8 @@ func shareTool(ip mcp.ToolOption) mcp.Tool {
 	return mcp.NewTool("nc_files_shares",
 		mcp.WithDescription("List or manage file shares. action 'list' (optional path/share_id), 'create' (path, share_type, share_with), 'update' (share_id + fields), 'delete' (share_id)"),
 		mcp.WithReadOnlyHintAnnotation(false),
-		mcp.WithDestructiveHintAnnotation(false),
+		// Annotations cannot vary per action, and one of them revokes a share.
+		mcp.WithDestructiveHintAnnotation(true),
 		mcp.WithOpenWorldHintAnnotation(true),
 		mcp.WithString("action", mcp.Description("'list', 'create', 'update', or 'delete'"), mcp.Required()),
 		mcp.WithString("path", mcp.Description("File or folder path relative to the user's files root (required for create, filters the listing)")),

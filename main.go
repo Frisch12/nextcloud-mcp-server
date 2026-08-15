@@ -73,13 +73,7 @@ func main() {
 	)
 
 	registerConfigTools(srv, reg)
-	srv.AddTools(notes.Tools(reg)...)
-	srv.AddTools(deck.Tools(reg)...)
-	srv.AddTools(talk.Tools(reg)...)
-	srv.AddTools(search.Tools(reg)...)
-	srv.AddTools(calendar.Tools(reg)...)
-	srv.AddTools(files.Tools(reg)...)
-	srv.AddTools(contacts.Tools(reg)...)
+	srv.AddTools(domainTools(reg)...)
 
 	mcpHTTP := server.NewStreamableHTTPServer(srv,
 		server.WithEndpointPath("/mcp"),
@@ -103,6 +97,26 @@ func main() {
 	log.Printf("Nextcloud MCP server listening on http://%s", addr)
 	log.Printf("  MCP endpoint: POST http://%s/mcp", addr)
 	log.Fatal(http.ListenAndServe(addr, mux))
+}
+
+// domainTools is the single list of everything the server exposes besides the
+// config tools. Tests assert against this same function, so a domain that is
+// added here cannot be missing from the server, and one that is forgotten here
+// cannot pass the tests.
+func domainTools(reg *nextcloud.Registry) []server.ServerTool {
+	var tools []server.ServerTool
+	for _, set := range [][]server.ServerTool{
+		notes.Tools(reg),
+		deck.Tools(reg),
+		talk.Tools(reg),
+		search.Tools(reg),
+		calendar.Tools(reg),
+		files.Tools(reg),
+		contacts.Tools(reg),
+	} {
+		tools = append(tools, set...)
+	}
+	return tools
 }
 
 func registerConfigTools(srv *server.MCPServer, reg *nextcloud.Registry) {

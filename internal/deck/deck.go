@@ -525,7 +525,9 @@ func (s *service) setCardDone(ctx context.Context, req mcp.CallToolRequest) (*mc
 		return mcp.NewToolResultError(fmt.Sprintf("HTTP %d: %s", status, string(data))), nil
 	}
 	var card map[string]any
-	json.Unmarshal(data, &card)
+	if err := json.Unmarshal(data, &card); err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("parse card: %v", err)), nil
+	}
 	out, _ := json.MarshalIndent(card, "", "  ")
 	return mcp.NewToolResultText(string(out)), nil
 }
@@ -974,7 +976,8 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 			Tool: mcp.NewTool("nc_deck_card_comments",
 				mcp.WithDescription("Read or manage the comments of a card. action 'list' (optional limit/offset), 'create' (message), 'update' (comment_id, message), 'delete' (comment_id)"),
 				mcp.WithReadOnlyHintAnnotation(false),
-				mcp.WithDestructiveHintAnnotation(false),
+				// Annotations cannot vary per action, and one of them deletes.
+				mcp.WithDestructiveHintAnnotation(true),
 				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("action", mcp.Description("'list', 'create', 'update', or 'delete'"), mcp.Required()),
 				mcp.WithString("card_id", mcp.Description("Card ID (from nc_deck_list_cards)"), mcp.Required()),
@@ -991,7 +994,8 @@ func Tools(reg *nextcloud.Registry) []server.ServerTool {
 			Tool: mcp.NewTool("nc_deck_card_attachments",
 				mcp.WithDescription("Read or manage the attachments of a card. action 'list', 'upload' (filename, content), 'download' (attachment_id), 'delete' (attachment_id)"),
 				mcp.WithReadOnlyHintAnnotation(false),
-				mcp.WithDestructiveHintAnnotation(false),
+				// Annotations cannot vary per action, and one of them deletes.
+				mcp.WithDestructiveHintAnnotation(true),
 				mcp.WithOpenWorldHintAnnotation(true),
 				mcp.WithString("action", mcp.Description("'list', 'upload', 'download', or 'delete'"), mcp.Required()),
 				mcp.WithString("board_id", mcp.Description("Board ID (from nc_deck_list_boards)"), mcp.Required()),
